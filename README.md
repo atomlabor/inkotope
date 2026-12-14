@@ -24,6 +24,21 @@ The interface is English by default; German can be selected on the device.
 - **Apps included** – Notes & to-dos, calculator, *10 000* dice game (shake the Sticky to roll), Wi-Fi setup, Teletext viewer.
 - **More** – automatic rotation (accelerometer), timer and Pomodoro, quick-settings bar (Wi-Fi, Bluetooth), battery level.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100705983_HDR.jpg" alt="Clock home screen with logo" width="260"><br><sub>Clock home screen</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100710245_HDR.jpg" alt="Main menu with bookshelf" width="260"><br><sub>Menu with bookshelf</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100716696_HDR.jpg" alt="Home Assistant dashboard" width="260"><br><sub>Home Assistant dashboard</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100817753.jpg" alt="Spotify now playing with cover" width="260"><br><sub>Spotify – now playing</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100824017.jpg" alt="App list" width="260"><br><sub>Lua apps</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100842769_HDR.jpg" alt="Settings screen" width="260"><br><sub>Settings</sub></td>
+  </tr>
+</table>
+
 ## Hardware
 
 - Seeed Studio reTerminal Sticky (SSD1677 display controller).
@@ -111,5 +126,7 @@ Sticky per USB-C anschließen, *Install* klicken. Firmware-Dateien gibt es auch 
 
 Einrichtung: Mit dem WLAN **Inkotope-Setup** verbinden, Heimnetz wählen, dann der Einrichtung auf dem Display folgen.
 Die Sprache lässt sich auf dem Gerät auf Deutsch umstellen.
+
+**Bilder:** siehe [Screenshots](#screenshots).
 
 Hinweis: Auf Geräten mit dem neueren Display-Controller **SSD2677** ist Inkotope noch nicht getestet.
