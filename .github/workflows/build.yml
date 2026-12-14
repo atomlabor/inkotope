@@ -1,13 +1,22 @@
 name: Build Inkotope Firmware
 
+# push to main   -> build, then publish the web installer (docs/) with the new firmware on GitHub Pages
+# push a tag v*  -> build, then create a GitHub release with the firmware files
+# pull request   -> build only
+
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -48,3 +57,66 @@ jobs:
         with:
           name: inkotope-firmware
           path: out/
+
+      - name: Prepare web installer
+        run: |
+          mkdir -p site/firmware
+          cp -r docs/. site/
+          cp out/inkotope.factory.bin site/firmware/inkotope.bin
+          # Version in the installer manifest: tag name, or the version from the latest tag plus the commit
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            BASE="$(git describe --tags --abbrev=0 2>/dev/null || echo v1.0.0)"
+            VERSION="${BASE#v}+${GITHUB_SHA::7}"
+          fi
+          python3 - "$VERSION" <<'EOF'
+          import json, sys
+          p = "site/manifest.json"
+          m = json.load(open(p))
+          m["version"] = sys.argv[1]
+          json.dump(m, open(p, "w"), indent=2)
+          print(open(p).read())
+          EOF
+
+      - name: Upload web installer for Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: inkotope-firmware
+          path: out
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Inkotope ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            out/inkotope.factory.bin
+            out/inkotope.ota.bin
