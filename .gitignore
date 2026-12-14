@@ -1,0 +1,9 @@
+# ESPHome Build & Cache
+.esphome/
+secrets.yaml
+
+# Personal Home Assistant dashboard (belongs on SD card, not in public repo)
+dashboard.json
+
+# macOS
+.DS_Store

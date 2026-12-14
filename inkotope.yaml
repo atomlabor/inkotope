@@ -1,0 +1,2773 @@
+# =============================================================================
+# Inkotope - Open Community Firmware for Seeed Studio reTerminal Sticky
+# Based on v50 UI Architecture (Clock, Menu, Bookshelf, Timer/Pomodoro, QR, Quick Bar)
+# English first, German selectable - On-the-fly Standalone <-> Home Assistant switch
+# =============================================================================
+
+substitutions:
+  device_name: inkotope
+  friendly_name: "Inkotope"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  includes:
+    - <esp_sleep.h>
+    - <driver/gpio.h>
+    - <esp_http_server.h>
+    - <cstdio>
+    - <sys/stat.h>
+    - <esp_bt.h>
+    - <esp_bt_main.h>
+    - <esp_bt_device.h>
+    - <esp_gap_ble_api.h>
+    - <esp_gattc_api.h>
+  on_boot:
+    - priority: 600
+      then:
+        - output.turn_on: pwr_hold
+        - output.turn_on: pwr_lock
+        - output.turn_on: charge_enable
+        - switch.turn_on: touch_power_enable
+        - output.turn_on: bsp_sd_enable
+        - output.turn_on: sd_cs_hoch
+        - lambda: |-
+            gpio_hold_dis(GPIO_NUM_45);
+            gpio_hold_dis(GPIO_NUM_46);
+            gpio_deep_sleep_hold_dis();
+        - pcf8563.read_time:
+        - lambda: |-
+            id(apps).set_redraw_callback([](bool voll) -> bool {
+              if (id(boot_splash) || id(seite) != 30) return true;
+              if (id(epaper_display).is_updating() || id(nur_zeichnen).is_running()) return false;
+              if (voll) id(epaper_display).request_full_update();
+              id(epaper_display).update();
+              return true;
+            });
+            id(apps).set_quit_callback([]() {
+              id(leiste_offen) = false;
+              const std::string cid = id(apps).current_id();
+              if (cid == "dashboard" && !id(setup_done)) {
+                id(setup_done) = true;
+                id(seite) = 0;
+              } else {
+                id(seite) = (cid == "sdkarte" || cid == "dashboard") ? 1 : 14;
+              }
+              id(nur_zeichnen).execute();
+            });
+            id(apps).set_orientation_callback([](int w) {
+              id(app_lage) = w;
+              const int d = id(drehung);
+              if (w == 1 && !(d & 1)) {
+                id(lage_vor_app) = d;
+                id(lage_setzen).execute(id(hochkant_umkehren).state ? 3 : 1);
+              } else if (w == 2 && (d & 1)) {
+                id(lage_vor_app) = d;
+                id(lage_setzen).execute(id(quer_umkehren).state ? 2 : 0);
+              } else if (w == 0 && id(lage_vor_app) >= 0) {
+                const int v = id(lage_vor_app);
+                id(lage_vor_app) = -1;
+                if (v != d) id(lage_setzen).execute(v);
+              }
+            });
+            id(apps).pref_set("ble_hid", "0");
+            id(apps).set_battery_callback([]() -> float {
+              return id(battery_level).has_state() ? id(battery_level).state : NAN;
+            });
+    - priority: -100
+      then:
+        - component.update: battery_level
+        - lambda: |-
+            id(apps).ha_link("sensor.sticky_musik", "", [](const std::string &v) {
+              id(ha_musik).publish_state(v);
+            });
+            id(apps).ha_link("sensor.sticky_cover_url", "", [](const std::string &v) {
+              id(ha_cover).publish_state(v);
+            });
+            uint8_t a[2] = {0x10, 0x20};
+            uint8_t b[2] = {0x12, 0x44};
+            id(i2c_sensor).write(0x6A, a, 2);
+            id(i2c_sensor).write(0x6A, b, 2);
+            if (!id(auto_drehen).state && id(quer_umkehren).state && id(drehung) == 0)
+              id(lage_setzen).execute(2);
+        # Boot splash screen with Inkotope logo
+        - component.update: epaper_display
+        - delay: 2200ms
+        - lambda: |-
+            id(boot_splash) = false;
+            if (!id(setup_done)) {
+              id(apps).set_launch_arg("setup");
+              id(seite) = 30;
+              id(apps).start("dashboard");
+            } else {
+              id(seite) = 0;
+              id(nur_zeichnen).execute();
+            }
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [inkapp]
+
+inkapp:
+  id: apps
+  display: epaper_display
+  memory_limit: 6MB
+  fonts:
+    - {font: a_13, size: 13}
+    - {font: f_label, size: 15, bold: true}
+    - {font: f_klein, size: 17}
+    - {font: a_17b, size: 17, bold: true}
+    - {font: f_text, size: 19}
+    - {font: f_text_b, size: 19, bold: true}
+    - {font: a_22, size: 22}
+    - {font: a_22b, size: 22, bold: true}
+    - {font: f_mittel, size: 24, bold: true}
+    - {font: f_kopf, size: 28, bold: true}
+    - {font: f_wert, size: 32, bold: true}
+    - {font: a_40b, size: 40, bold: true}
+    - {font: a_56b, size: 56, bold: true}
+    - {font: a_88b, size: 88, bold: true}
+    - {font: lx_20, size: 20, family: lexend}
+    - {font: lx_23, size: 23, family: lexend}
+    - {font: lx_26, size: 26, family: lexend}
+    - {font: lx_30, size: 30, family: lexend}
+    - {font: lx_20b, size: 20, bold: true, family: lexend}
+    - {font: lx_23b, size: 23, bold: true, family: lexend}
+    - {font: lx_26b, size: 26, bold: true, family: lexend}
+    - {font: lx_30b, size: 30, bold: true, family: lexend}
+    - {font: lxi_20, size: 20, family: lexend_i}
+    - {font: lxi_23, size: 23, family: lexend_i}
+    - {font: lxi_26, size: 26, family: lexend_i}
+    - {font: lxi_30, size: 30, family: lexend_i}
+    - {font: lt_20, size: 20, family: literata}
+    - {font: lt_23, size: 23, family: literata}
+    - {font: lt_26, size: 26, family: literata}
+    - {font: lt_30, size: 30, family: literata}
+    - {font: lt_20b, size: 20, bold: true, family: literata}
+    - {font: lt_23b, size: 23, bold: true, family: literata}
+    - {font: lt_26b, size: 26, bold: true, family: literata}
+    - {font: lt_30b, size: 30, bold: true, family: literata}
+    - {font: lti_20, size: 20, family: literata_i}
+    - {font: lti_23, size: 23, family: literata_i}
+    - {font: lti_26, size: 26, family: literata_i}
+    - {font: lti_30, size: 30, family: literata_i}
+    - {font: i_klein, size: 24, family: mdi}
+    - {font: i_mittel, size: 36, family: mdi}
+    - {font: i_gross, size: 64, family: mdi}
+  apps:
+    - id: dashboard
+      name: "Smart Home"
+      version: "1.6.0"
+      description: "Home Assistant Dashboard, Bus, Details & Spotify (/dashboard.json)"
+      file: apps/dashboard/index.lua
+    - id: sdkarte
+      name: "SD Card"
+      version: "1.0.0"
+      description: "File browser, EPUB/TXT reader, image viewer & SD apps"
+      file: apps/sdkarte/index.lua
+    - id: "10000"
+      name: "10,000"
+      version: "1.0.0"
+      description: "Classic dice game vs CPU or up to 5 players"
+      file: apps/10000/index.lua
+    - id: notizen
+      name: "Notes"
+      version: "1.0.0"
+      description: "Quick notes with on-screen keyboard and SD card backup"
+      file: apps/notizen/index.lua
+    - id: rechner
+      name: "Calculator"
+      version: "1.0.0"
+      description: "Calculator with memory, percentage and square root"
+      file: apps/rechner/index.lua
+    - id: wlan
+      name: "Wi-Fi & HA"
+      version: "1.0.0"
+      description: "Scan and save Wi-Fi networks and Home Assistant credentials"
+      file: apps/wlan/index.lua
+    - id: videotext
+      name: "Videotext"
+      version: "2.0.0"
+      description: "Live teletext on e-ink (ARD, NDR, hr, SWR, ORF, SRF, Ceefax, Webfax)"
+      file: apps/videotext/index.lua
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: ESP32S3
+  flash_size: 32MB
+  cpu_frequency: 240MHZ
+  framework:
+    type: arduino
+    sdkconfig_options:
+      CONFIG_BT_GATTC_ENABLE: "y"
+      CONFIG_SPIRAM_USE_MALLOC: "y"
+      CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "4096"
+      CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
+    advanced:
+      enable_idf_experimental_features: true
+      loop_task_stack_size: 32768
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+esp32_ble:
+  enable_on_boot: false
+
+logger:
+  hardware_uart: UART0
+  level: INFO
+  logs:
+    epaper_spi: WARN
+    i2c: WARN
+
+ota:
+  - platform: web_server
+
+web_server:
+  port: 80
+  version: 3
+
+wifi:
+  power_save_mode: light
+  ap:
+    ssid: "Inkotope-Setup"
+
+captive_portal:
+
+http_request:
+  verify_ssl: false
+  timeout: 20s
+
+image:
+  - file: "assets/Inkotope_OS.jpg"
+    id: inkotope_logo
+    resize: 720x180
+    type: BINARY
+  - file: "assets/Inkotope_OS.jpg"
+    id: inkotope_logo_small
+    resize: 440x110
+    type: BINARY
+
+online_image:
+  - id: cover_bild
+    url: "http://127.0.0.1/none.png"
+    format: AUTO
+    type: GRAYSCALE
+    resize: 240x240
+    update_interval: never
+    on_download_finished:
+      - lambda: 'id(cover_ist) = id(cover_soll); id(cover_fehler) = false;'
+      - if:
+          condition: {lambda: 'return (id(seite) == 7 || (id(seite) == 0 && id(spotify_uhr))) && !id(boot_splash);'}
+          then: [script.execute: nur_zeichnen]
+    on_error:
+      - lambda: 'id(cover_ist) = ""; id(cover_fehler) = true;' 
+
+globals:
+  - {id: boot_splash, type: bool, initial_value: "true"}
+  - {id: setup_done, type: bool, restore_value: true, initial_value: "false"}
+  - {id: ha_modus, type: bool, restore_value: true, initial_value: "false"}
+  - {id: logo_anzeigen, type: bool, restore_value: true, initial_value: "true"}
+  - {id: uhr_stil, type: int, restore_value: true, initial_value: "0"}
+  - {id: spotify_uhr, type: bool, restore_value: true, initial_value: "true"}
+  - {id: nacht_an, type: bool, restore_value: true, initial_value: "true"}
+  - {id: nacht_von, type: int, restore_value: true, initial_value: "0"}
+  - {id: nacht_bis, type: int, restore_value: true, initial_value: "6"}
+  - {id: nacht_stil, type: int, restore_value: true, initial_value: "0"}
+  - {id: settings_tab, type: int, initial_value: "0"}
+  - {id: letzte_aktion, type: uint32_t, initial_value: "0"}
+  - {id: cover_ist, type: std::string}
+  - {id: cover_soll, type: std::string}
+  - {id: cover_fehler, type: bool, initial_value: "false"}
+  - {id: seite, type: int, restore_value: false, initial_value: "0"}
+  - {id: app_seite, type: int, initial_value: "0"}
+  - {id: leiste_offen, type: bool, initial_value: "false"}
+  - {id: zonen, type: std::vector<std::string>}
+  - {id: ton_an, type: bool, restore_value: true, initial_value: "false"}
+  - {id: touch_gesperrt, type: bool, restore_value: true, initial_value: "false"}
+  - {id: timer_ende, type: uint32_t, initial_value: "0"}
+  - {id: timer_rest, type: int, initial_value: "600"}
+  - {id: timer_basis, type: int, restore_value: true, initial_value: "600"}
+  - {id: timer_fertig, type: bool, initial_value: "false"}
+  - {id: timer_modus, type: int, restore_value: true, initial_value: "0"}
+  - {id: wecker_an, type: bool, restore_value: true, initial_value: "false"}
+  - {id: wecker_hh, type: int, restore_value: true, initial_value: "7"}
+  - {id: wecker_mm, type: int, restore_value: true, initial_value: "0"}
+  - {id: wecker_aktiv, type: bool, initial_value: "false"}
+  - {id: pomo_phase, type: int, initial_value: "0"}
+  - {id: pomo_runde, type: int, initial_value: "1"}
+  - {id: pomo_ende, type: uint32_t, initial_value: "0"}
+  - {id: pomo_rest, type: int, initial_value: "1500"}
+  - {id: lage_achse, type: int, restore_value: true, initial_value: "-1"}
+  - {id: lage_vz, type: int, restore_value: true, initial_value: "0"}
+  - {id: drehung, type: int, initial_value: "0"}
+  - {id: lage_kandidat, type: int, initial_value: "0"}
+  - {id: lage_zaehler, type: int, initial_value: "0"}
+  - {id: bewegung_t, type: uint32_t, initial_value: "0"}   # letzte starke Bewegung (Schütteln): Auto-Drehen kurz aussetzen
+  - {id: lage_lernen, type: bool, initial_value: "false"}
+  - {id: app_lage, type: int, initial_value: "0"}
+  - {id: lage_vor_app, type: int, initial_value: "-1"}
+  - {id: t_x0, type: int, initial_value: "0"}
+  - {id: t_y0, type: int, initial_value: "0"}
+  - {id: t_x1, type: int, initial_value: "0"}
+  - {id: t_y1, type: int, initial_value: "0"}
+  - {id: t_start, type: uint32_t, initial_value: "0"}
+  - {id: ok_start, type: uint32_t, initial_value: "0"}
+  - {id: ok_quittiert, type: bool, initial_value: "false"}
+  - {id: bt_an, type: bool, restore_value: true, initial_value: "false"}
+  - {id: bt_status, type: std::string, initial_value: "\"Ready (BLE HID)\""}
+  - {id: tut_seite, type: int, initial_value: "0"}
+  - {id: ghost_schutz, type: bool, restore_value: true, initial_value: "true"}
+  - {id: teil_updates, type: int, initial_value: "0"}
+  - {id: ghost_schwelle, type: int, restore_value: true, initial_value: "12"}
+  - {id: ble_inited, type: bool, initial_value: "false"}
+  - {id: ble_hid_connected, type: bool, initial_value: "false"}
+  - {id: ble_has_char, type: bool, initial_value: "false"}
+  - {id: ble_last_char, type: int, initial_value: "0"}
+  - {id: ble_gattc_if, type: int, initial_value: "255"}
+  - {id: ble_conn_id, type: int, initial_value: "0"}
+  - {id: ble_hid_start, type: int, initial_value: "0"}
+  - {id: ble_hid_end, type: int, initial_value: "0"}
+  - {id: ble_report_handle, type: int, initial_value: "0"}
+  - {id: ble_peer_bda, type: std::vector<uint8_t>}
+  - {id: ble_dev_names, type: std::vector<std::string>}
+  - {id: ble_dev_bdas, type: std::vector<std::string>}
+  - {id: ble_dev_types, type: std::vector<int>}
+  - {id: ble_scanning, type: bool, initial_value: "false"}
+  - {id: ble_report_handles, type: std::vector<int>}
+  - {id: ble_key_queue, type: std::string}          # Tokens, getrennt durch \x1f (UTF-8-Zeichen oder Namen wie enter)
+  - {id: ble_key_mtx, type: void *, initial_value: "nullptr"}   # Mutex: BT-Task schreibt, Hauptschleife liest
+  - {id: ble_held, type: std::string}
+  - {id: ble_held_t, type: uint32_t, initial_value: "0"}
+  - {id: ui_de, type: bool, initial_value: "false"}
+  - {id: ble_saved_bda, type: std::string, restore_value: true, initial_value: '""'}
+  - {id: ble_saved_name, type: std::string, restore_value: true, initial_value: '""'}
+  - {id: ble_saved_type, type: int, restore_value: true, initial_value: "0"}
+  - {id: ble_layout, type: int, restore_value: true, initial_value: "0"}
+
+font:
+  - {file: "gfonts://Inter@700", id: f_label, size: 15, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@400", id: f_klein, size: 17, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@400", id: f_text, size: 19, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: f_text_b, size: 19, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: f_mittel, size: 24, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: f_kopf, size: 28, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: f_wert, size: 32, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@400", id: a_13, size: 13, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@500", id: a_11, size: 11, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: a_17b, size: 17, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@400", id: a_22, size: 22, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: a_22b, size: 22, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: a_40b, size: 40, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: a_56b, size: 56, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@700", id: a_88b, size: 88, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@400", id: lx_20, size: 20, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@400", id: lx_23, size: 23, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@400", id: lx_26, size: 26, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@400", id: lx_30, size: 30, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@600", id: lx_20b, size: 20, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@600", id: lx_23b, size: 23, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@600", id: lx_26b, size: 26, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Lexend@600", id: lx_30b, size: 30, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Inter, weight: 400, italic: true}, id: lxi_20, size: 20, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Inter, weight: 400, italic: true}, id: lxi_23, size: 23, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Inter, weight: 400, italic: true}, id: lxi_26, size: 26, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Inter, weight: 400, italic: true}, id: lxi_30, size: 30, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@400", id: lt_20, size: 20, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@400", id: lt_23, size: 23, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@400", id: lt_26, size: 26, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@400", id: lt_30, size: 30, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@700", id: lt_20b, size: 20, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@700", id: lt_23b, size: 23, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@700", id: lt_26b, size: 26, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Literata@700", id: lt_30b, size: 30, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Literata, weight: 400, italic: true}, id: lti_20, size: 20, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Literata, weight: 400, italic: true}, id: lti_23, size: 23, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Literata, weight: 400, italic: true}, id: lti_26, size: 26, glyphsets: [GF_Latin_Core]}
+  - {file: {type: gfonts, family: Literata, weight: 400, italic: true}, id: lti_30, size: 30, glyphsets: [GF_Latin_Core]}
+  - {file: "gfonts://Inter@800", id: f_timer, size: 140, glyphs: ["0","1","2","3","4","5","6","7","8","9",":"]}
+  - {file: "gfonts://Inter@800", id: f_uhr, size: 200, glyphs: ["0","1","2","3","4","5","6","7","8","9",":"]}
+  - file: &mdi_datei
+      type: web
+      url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"
+    id: i_klein
+    size: 24
+    glyphs: &mdi_glyphen [
+      "\U000F003B", "\U000F004D", "\U000F00EC", "\U000F012C", "\U000F0141", "\U000F0206",
+      "\U000F0297", "\U000F02DC", "\U000F033E", "\U000F039A", "\U000F0450", "\U000F0467",
+      "\U000F0475", "\U000F0478", "\U000F0479", "\U000F0493", "\U000F051B", "\U000F057E",
+      "\U000F0581", "\U000F05A9", "\U000F05AA", "\U000F075A", "\U000F076E", "\U000F0870", "\U000F02E9", "\U000F0594", "\U000F04AE", "\U000F040E", "\U000F04AD", "\U000F075E", "\U000F075D", "\U000F0B74", "\U000F0335", "\U000F0A7A", "\U000F058C", "\U000F0241", "\U000F05AE", "\U000F0595", "\U000F0A70", "\U000F04B9", "\U000F095F", "\U000F09A0", "\U000F050F", "\U000F00AC", "\U000F00E7", "\U000F00F0", "\U000F0336", "\U000F00AF", "\U000F00B1", "\U000F00B2"]
+  - {file: *mdi_datei, id: i_mittel, size: 36, glyphs: *mdi_glyphen}
+  - {file: *mdi_datei, id: i_gross, size: 64, glyphs: *mdi_glyphen}
+
+spi:
+  clk_pin: GPIO13
+  mosi_pin: GPIO14
+  miso_pin: GPIO12
+
+i2c:
+  - {id: i2c_sensor, scl: GPIO0, sda: GPIO1, frequency: 400kHz}
+  - {id: i2c_touch, scl: GPIO2, sda: GPIO3, frequency: 100kHz}
+
+output:
+  - {platform: gpio, pin: GPIO45, id: pwr_hold}
+  - {platform: gpio, pin: GPIO46, id: pwr_lock}
+  - {platform: ledc, pin: GPIO48, id: buzzer_pwm, frequency: 2000Hz}
+  - {platform: gpio, pin: {number: GPIO39, inverted: true}, id: charge_enable}
+  - {platform: gpio, pin: GPIO10, id: bsp_sd_enable}
+  - {platform: gpio, pin: GPIO8, id: sd_cs_hoch}
+  - {platform: gpio, pin: GPIO38, id: mic_power_enable}
+
+
+switch:
+  - platform: template
+    id: ha_modus_schalter
+    name: "Home Assistant Mode"
+    icon: mdi:home-assistant
+    lambda: 'return id(ha_modus);'
+    turn_on_action:
+      - lambda: 'id(ha_modus) = true;'
+      - script.execute: nur_zeichnen
+    turn_off_action:
+      - lambda: 'id(ha_modus) = false;'
+      - script.execute: nur_zeichnen
+  - platform: template
+    id: logo_schalter
+    name: "Show Home Logo"
+    icon: mdi:image
+    entity_category: config
+    lambda: 'return id(logo_anzeigen);'
+    turn_on_action:
+      - lambda: 'id(logo_anzeigen) = true;'
+      - script.execute: nur_zeichnen
+    turn_off_action:
+      - lambda: 'id(logo_anzeigen) = false;'
+      - script.execute: nur_zeichnen
+  - platform: template
+    id: touch_sperre
+    name: "Touch Lock"
+    icon: mdi:gesture-tap-hold
+    lambda: 'return id(touch_gesperrt);'
+    turn_on_action:
+      - lambda: 'id(touch_gesperrt) = true;'
+      - script.execute: piep
+      - script.execute: nur_zeichnen
+    turn_off_action:
+      - lambda: 'id(touch_gesperrt) = false;'
+      - script.execute: piep
+      - script.execute: nur_zeichnen
+  - platform: template
+    id: ton_schalter
+    name: "Sound"
+    icon: mdi:volume-high
+    lambda: 'return id(ton_an);'
+    turn_on_action:
+      - lambda: 'id(ton_an) = true;'
+      - script.execute: piep
+      - script.execute: nur_zeichnen
+    turn_off_action:
+      - lambda: 'id(ton_an) = false;'
+      - script.execute: nur_zeichnen
+  - platform: template
+    id: auto_drehen
+    name: "Auto Rotate"
+    icon: mdi:screen-rotation
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: quer_umkehren
+    name: "Flip Landscape"
+    icon: mdi:phone-rotate-landscape
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on: {then: [lambda: 'if (!(id(drehung) & 1)) id(lage_setzen).execute(id(drehung) ^ 2);']}
+    on_turn_off: {then: [lambda: 'if (!(id(drehung) & 1)) id(lage_setzen).execute(id(drehung) ^ 2);']}
+  - platform: template
+    id: hochkant_umkehren
+    name: "Flip Portrait"
+    icon: mdi:phone-rotate-portrait
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on: {then: [lambda: 'if (id(drehung) & 1) id(lage_setzen).execute(4 - id(drehung));']}
+    on_turn_off: {then: [lambda: 'if (id(drehung) & 1) id(lage_setzen).execute(4 - id(drehung));']}
+  - platform: gpio
+    pin: GPIO42
+    id: touch_power_enable
+    internal: true
+    restore_mode: ALWAYS_ON
+    setup_priority: 1100
+  - platform: template
+    id: bt_schalter
+    name: "Bluetooth"
+    icon: mdi:bluetooth
+    entity_category: config
+    lambda: 'return id(bt_an);'
+    turn_on_action:
+      - lambda: |-
+          id(bt_an) = true;
+          id(bt_status) = id(ui_de) ? "Suche Tastatur …" : "Scanning for keyboard …";
+          id(ble_hid_ctrl).execute(true);
+      - script.execute: piep
+      - script.execute: nur_zeichnen
+    turn_off_action:
+      - lambda: |-
+          id(bt_an) = false;
+          id(bt_status) = id(ui_de) ? "Bluetooth aus" : "Bluetooth off";
+          id(ble_hid_ctrl).execute(false);
+      - script.execute: piep
+      - script.execute: nur_zeichnen
+
+light:
+  - platform: monochromatic
+    output: buzzer_pwm
+    name: "Buzzer"
+    id: buzzer
+    default_transition_length: 0s
+
+sensor:
+  - platform: template
+    id: battery_level
+    name: "Battery"
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 300s
+    lambda: |-
+      uint8_t reg = 0x2C, raw[2] = {0, 0};
+      if (id(i2c_sensor).write_readv(0x55, &reg, 1, raw, 2) != esphome::i2c::ERROR_OK) return NAN;
+      float v = (float) ((uint16_t) raw[0] | ((uint16_t) raw[1] << 8));
+      return v > 100 ? NAN : v;
+  - {platform: template, id: lage_x, name: "Orientation X", unit_of_measurement: "g", accuracy_decimals: 2, entity_category: diagnostic, update_interval: never}
+  - {platform: template, id: lage_y, name: "Orientation Y", unit_of_measurement: "g", accuracy_decimals: 2, entity_category: diagnostic, update_interval: never}
+  - {platform: template, id: lage_z, name: "Orientation Z", unit_of_measurement: "g", accuracy_decimals: 2, entity_category: diagnostic, update_interval: never}
+
+text_sensor:
+  - platform: template
+    id: ha_musik
+    internal: true
+    on_value:
+      then:
+        - if:
+            condition: {lambda: 'return (id(seite) == 7 || (id(seite) == 0 && id(spotify_uhr))) && !id(boot_splash);'}
+            then:
+              - script.execute: nur_zeichnen
+              - script.execute: cover_laden
+  - platform: template
+    id: ha_cover
+    internal: true
+    on_value:
+      then:
+        - script.execute: cover_laden
+  - platform: template
+    id: ble_hid_status
+    internal: true
+
+text:
+  - platform: template
+    name: "Home Assistant URL"
+    id: fern_adresse
+    entity_category: config
+    icon: mdi:web
+    mode: text
+    max_length: 120
+    update_interval: 60s
+    lambda: 'return id(apps).pref_get("ha_url");'
+    set_action:
+      - lambda: 'id(apps).ha_configure(x, ""); id(fern_adresse).publish_state(id(apps).pref_get("ha_url"));'
+  - platform: template
+    name: "Home Assistant Token"
+    id: fern_token
+    entity_category: config
+    icon: mdi:key
+    mode: password
+    max_length: 255
+    update_interval: 60s
+    lambda: 'return std::string(id(apps).pref_get("ha_token").empty() ? "missing" : "saved");'
+    set_action:
+      - lambda: |-
+          id(apps).ha_configure("", x);
+          id(fern_token).publish_state(id(apps).pref_get("ha_token").empty() ? "missing" : "saved");
+
+button:
+  - platform: template
+    name: "Save Current Orientation as Normal"
+    icon: mdi:screen-rotation
+    entity_category: config
+    on_press:
+      - lambda: 'id(lage_lernen) = true;'
+      - script.execute: {id: lage_setzen, d: 0}
+
+qr_code:
+  - id: qr_dateien
+    value: "http://inkotope.local/dateien"
+    ecc: LOW
+
+binary_sensor:
+  - platform: gpio
+    pin: {number: GPIO5, mode: INPUT_PULLUP, inverted: true}
+    id: button_up
+    filters: [delayed_on: 20ms]
+    on_press: {then: [lambda: 'if (id(seite) == 30 && !id(leiste_offen)) id(apps).key("up", "down");']}
+    on_release:
+      then:
+        - lambda: |-
+            if (id(leiste_offen)) { id(leiste_offen) = false; id(nur_zeichnen).execute(); return; }
+            if (id(seite) == 30) { id(apps).key("up", "up"); return; }
+            id(blaettern).execute(-1);
+  - platform: gpio
+    pin: {number: GPIO6, mode: INPUT_PULLUP, inverted: true}
+    id: button_down
+    filters: [delayed_on: 20ms]
+    on_press: {then: [lambda: 'if (id(seite) == 30 && !id(leiste_offen)) id(apps).key("down", "down");']}
+    on_release:
+      then:
+        - lambda: |-
+            if (id(leiste_offen)) { id(leiste_offen) = false; id(nur_zeichnen).execute(); return; }
+            if (id(seite) == 30) { id(apps).key("down", "up"); return; }
+            id(blaettern).execute(1);
+  - platform: gpio
+    pin: {number: GPIO4, mode: INPUT_PULLUP, inverted: true}
+    id: button_ok
+    filters: [delayed_on: 20ms]
+    on_press:
+      then:
+        - lambda: |-
+            id(ok_start) = millis();
+            id(ok_quittiert) = false;
+            if (id(timer_fertig) || id(wecker_aktiv)) {
+              id(timer_fertig) = false;
+              id(wecker_aktiv) = false;
+              id(ok_quittiert) = true;
+              id(timer_alarm).stop();
+              id(buzzer).turn_off().perform();
+              id(nur_zeichnen).execute();
+              return;
+            }
+            if (id(seite) == 30) return;
+            id(touch_sperre).toggle();
+    on_release:
+      then:
+        - lambda: |-
+            if (id(seite) != 30 || id(ok_quittiert)) return;
+            if (id(touch_gesperrt)) { id(touch_sperre).turn_off(); return; }
+            if (id(leiste_offen)) { id(leiste_offen) = false; id(nur_zeichnen).execute(); return; }
+            if (millis() - id(ok_start) >= 700) { id(piep).execute(); id(apps).back(); }
+            else { id(apps).key("ok", "down"); id(apps).key("ok", "up"); }
+
+touchscreen:
+  - platform: gt911
+    i2c_id: i2c_touch
+    id: sticky_touch
+    display: epaper_display
+    interrupt_pin: GPIO21
+    reset_pin: GPIO41
+    transform:
+      swap_xy: true
+    on_touch:
+      then:
+        - lambda: |-
+            id(t_x0) = id(t_x1) = touch.x;
+            id(t_y0) = id(t_y1) = touch.y;
+            id(t_start) = millis();
+            id(letzte_aktion) = millis();
+            if (id(seite) == 30 && !id(touch_gesperrt) && !id(leiste_offen) && !id(boot_splash)) {
+              int x = touch.x, y = touch.y;
+              switch (id(drehung)) {
+                case 1: x = touch.y; y = 799 - touch.x; break;
+                case 2: x = 799 - touch.x; y = 479 - touch.y; break;
+                case 3: x = 479 - touch.y; y = touch.x; break;
+              }
+              id(apps).pointer("down", x, y, "");
+            }
+    on_update:
+      then:
+        - lambda: 'for (auto &t : touches) { id(t_x1) = t.x; id(t_y1) = t.y; break; }'
+    on_release:
+      then:
+        - lambda: |-
+            if (id(touch_gesperrt) || id(boot_splash)) return;
+            if (id(seite) == 21) { id(seite) = 0; id(nur_zeichnen).execute(); return; }
+            auto wandle = [](int X, int Y, int &x, int &y) {
+              switch (id(drehung)) {
+                case 1: x = Y; y = 799 - X; break;
+                case 2: x = 799 - X; y = 479 - Y; break;
+                case 3: x = 479 - Y; y = X; break;
+                default: x = X; y = Y;
+              }
+            };
+            int x0, y0, x1, y1;
+            wandle(id(t_x0), id(t_y0), x0, y0);
+            wandle(id(t_x1), id(t_y1), x1, y1);
+            int dx = x1 - x0, dy = y1 - y0;
+            uint32_t dauer = millis() - id(t_start);
+
+            if (!id(leiste_offen) && y0 < 70 && dy > 90 && dy > abs(dx)) {
+              id(leiste_offen) = true;
+              id(piep).execute();
+              id(nur_zeichnen).execute();
+              return;
+            }
+            if (id(leiste_offen)) {
+              if (dy < -60 && abs(dy) > abs(dx)) { id(leiste_offen) = false; id(nur_zeichnen).execute(); }
+              else if (abs(dx) < 40 && abs(dy) < 40) id(beruehrt).execute(x0, y0);
+              return;
+            }
+            const int BH = (id(drehung) & 1) ? 800 : 480;
+            if (y0 > BH - 90 && dy < -90 && abs(dy) > abs(dx)) {
+              if (id(seite) == 30) id(apps).stop();
+              id(seite) = (id(seite) == 1) ? 0 : 1;
+              id(piep).execute();
+              id(nur_zeichnen).execute();
+              return;
+            }
+            if (id(seite) == 30) {
+              const bool beweg = abs(dx) > 50 || abs(dy) > 50;
+              const char *ge = "tap";
+              if (beweg) ge = abs(dx) > abs(dy) ? (dx < 0 ? "swipe_left" : "swipe_right") : (dy < 0 ? "swipe_up" : "swipe_down");
+              else if (dauer >= 1000) ge = "long";
+              id(apps).pointer("up", beweg ? x1 : x0, beweg ? y1 : y0, ge);
+              return;
+            }
+            if (abs(dx) > 55 && abs(dx) > abs(dy)) {
+              const int dir = dx < 0 ? 1 : -1;
+              if (id(seite) == 17) {
+                id(tut_seite) = (id(tut_seite) + dir + 5) % 5;
+                id(piep).execute();
+                id(nur_zeichnen).execute();
+              } else {
+                id(blaettern).execute(dir);
+              }
+            } else if (abs(dx) < 40 && abs(dy) < 40) {
+              id(beruehrt).execute(x0, y0);
+            }
+
+script:
+  - id: ble_hid_ctrl
+    mode: restart
+    parameters: {enable: bool}
+    then:
+      - lambda: |-
+          #ifdef CONFIG_BT_BLE_ENABLED
+          if (enable) {
+            if (!id(ble_inited)) {
+              bool bt_ok = true;
+              if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
+                esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+                esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+                bt_ok = (esp_bt_controller_init(&bt_cfg) == ESP_OK);
+              }
+              if (bt_ok && esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) {
+                bt_ok = (esp_bt_controller_enable(ESP_BT_MODE_BLE) == ESP_OK);
+              }
+              if (bt_ok && esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED) {
+                bt_ok = (esp_bluedroid_init() == ESP_OK);
+              }
+              if (bt_ok && esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED) {
+                bt_ok = (esp_bluedroid_enable() == ESP_OK);
+              }
+              if (bt_ok) {
+                if (id(ble_key_mtx) == nullptr) id(ble_key_mtx) = (void *) xSemaphoreCreateMutex();
+                esp_ble_auth_req_t auth_req = ESP_LE_AUTH_REQ_SC_MITM_BOND;
+                esp_ble_io_cap_t iocap = ESP_IO_CAP_OUT;
+                uint8_t key_size = 16;
+                uint8_t init_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+                uint8_t rsp_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+                esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth_req, sizeof(auth_req));
+                esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE, &iocap, sizeof(iocap));
+                esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE, &key_size, sizeof(key_size));
+                esp_ble_gap_set_security_param(ESP_BLE_SM_SET_INIT_KEY, &init_key, sizeof(init_key));
+                esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY, &rsp_key, sizeof(rsp_key));
+
+                esp_ble_gap_register_callback([](esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
+                  if (!param) return;
+                  if (event == ESP_GAP_BLE_SEC_REQ_EVT) {
+                    esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
+                  } else if (event == ESP_GAP_BLE_PASSKEY_NOTIF_EVT) {
+                    char pbuf[48];
+                    snprintf(pbuf, sizeof(pbuf), "CODE: %06lu + ENTER", (unsigned long) param->ble_security.key_notif.passkey);
+                    id(bt_status) = pbuf;
+                    if (id(seite) == 18) id(nur_zeichnen).execute();
+                  } else if (event == ESP_GAP_BLE_NC_REQ_EVT) {
+                    char pbuf[48];
+                    snprintf(pbuf, sizeof(pbuf), "CODE: %06lu", (unsigned long) param->ble_security.key_notif.passkey);
+                    id(bt_status) = pbuf;
+                    esp_ble_confirm_reply(param->ble_security.key_notif.bd_addr, true);
+                    if (id(seite) == 18) id(nur_zeichnen).execute();
+                  } else if (event == ESP_GAP_BLE_AUTH_CMPL_EVT) {
+                    if (param->ble_security.auth_cmpl.success) {
+                      id(bt_status) = id(ui_de) ? "Gekoppelt, suche HID …" : "Paired, looking for HID …";
+                      if (id(ble_hid_connected) && id(ble_gattc_if) != ESP_GATT_IF_NONE) {
+                        esp_ble_gattc_search_service((esp_gatt_if_t) id(ble_gattc_if), (uint16_t) id(ble_conn_id), nullptr);
+                      }
+                    } else {
+                      char buf[40];
+                      snprintf(buf, sizeof(buf), id(ui_de) ? "Pairing-Fehler (0x%02X)" : "Pairing failed (0x%02X)", param->ble_security.auth_cmpl.fail_reason);
+                      id(bt_status) = buf;
+                    }
+                    if (id(seite) == 18) id(nur_zeichnen).execute();
+                  } else if (event == ESP_GAP_BLE_SCAN_RESULT_EVT && id(bt_an)) {
+                    auto &r = param->scan_rst;
+                    if (r.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT) {
+                      char mac[20];
+                      snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+                               r.bda[0], r.bda[1], r.bda[2], r.bda[3], r.bda[4], r.bda[5]);
+                      std::string mac_s(mac);
+                      for (const auto &existing : id(ble_dev_bdas)) {
+                        if (existing == mac_s) return;
+                      }
+                      if (id(ble_dev_bdas).size() < 8) {
+                        uint8_t nlen = 0;
+                        uint8_t *adv_name = esp_ble_resolve_adv_data(r.ble_adv, ESP_BLE_AD_TYPE_NAME_CMPL, &nlen);
+                        if (!adv_name || nlen == 0) {
+                          adv_name = esp_ble_resolve_adv_data(r.ble_adv, ESP_BLE_AD_TYPE_NAME_SHORT, &nlen);
+                        }
+                        std::string dname = (adv_name && nlen > 0) ? std::string((const char *) adv_name, nlen) : mac_s;
+                        id(ble_dev_names).push_back(dname);
+                        id(ble_dev_bdas).push_back(mac_s);
+                        id(ble_dev_types).push_back((int) r.ble_addr_type);
+                        if (id(seite) == 18) id(nur_zeichnen).execute();
+                      }
+                    } else if (r.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
+                      id(ble_scanning) = false;
+                      if (id(seite) == 18) id(nur_zeichnen).execute();
+                    }
+                  }
+                });
+                esp_ble_gattc_register_callback([](esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) {
+                  if (!param) return;
+                  if (event == ESP_GATTC_REG_EVT) {
+                    id(ble_gattc_if) = (int) gattc_if;
+                    if (id(bt_an) && !id(ble_hid_connected)) {
+                      if (!id(ble_saved_bda).empty()) {
+                        unsigned int b[6] = {0};
+                        if (sscanf(id(ble_saved_bda).c_str(), "%02X:%02X:%02X:%02X:%02X:%02X",
+                                   &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+                          esp_bd_addr_t bda;
+                          for (int i = 0; i < 6; i++) bda[i] = (uint8_t) b[i];
+                          id(ble_peer_bda).assign(bda, bda + 6);
+                          id(bt_status) = std::string(id(ui_de) ? "Verbinde neu: " : "Reconnecting: ") + id(ble_saved_name);
+                          esp_ble_gattc_open(gattc_if, bda, (esp_ble_addr_type_t) id(ble_saved_type), true);
+                          return;
+                        }
+                      }
+                      esp_ble_scan_params_t scan_params = {
+                        .scan_type = BLE_SCAN_TYPE_ACTIVE,
+                        .own_addr_type = BLE_ADDR_TYPE_PUBLIC,
+                        .scan_filter_policy = BLE_SCAN_FILTER_ALLOW_ALL,
+                        .scan_interval = 0x50,
+                        .scan_window = 0x30,
+                        .scan_duplicate = BLE_SCAN_DUPLICATE_DISABLE
+                      };
+                      esp_ble_gap_set_scan_params(&scan_params);
+                      id(ble_scanning) = true;
+                      esp_ble_gap_start_scanning(10);
+                    }
+                  } else if (event == ESP_GATTC_OPEN_EVT) {
+                    if (param->open.status == ESP_GATT_OK) {
+                      id(ble_conn_id) = (int) param->open.conn_id;
+                      id(ble_hid_connected) = true;
+                      id(ble_hid_start) = 0;
+                      id(ble_hid_end) = 0;
+                      id(ble_report_handles).clear();
+                      id(bt_status) = id(ui_de) ? "Verbunden, Pairing …" : "Connected, pairing …";
+                      esp_ble_set_encryption(param->open.remote_bda, ESP_BLE_SEC_ENCRYPT_MITM);
+                    } else {
+                      id(ble_hid_connected) = false;
+                      char ebuf[40];
+                      snprintf(ebuf, sizeof(ebuf), "Verbindung fehlgeschl. (%d)", (int) param->open.status);
+                      id(bt_status) = ebuf;
+                    }
+                    if (id(seite) == 18) id(nur_zeichnen).execute();
+                  } else if (event == ESP_GATTC_SEARCH_RES_EVT) {
+                    if (param->search_res.srvc_id.uuid.len == ESP_UUID_LEN_16 &&
+                        param->search_res.srvc_id.uuid.uuid.uuid16 == 0x1812) {
+                      id(ble_hid_start) = (int) param->search_res.start_handle;
+                      id(ble_hid_end) = (int) param->search_res.end_handle;
+                    }
+                  } else if (event == ESP_GATTC_SEARCH_CMPL_EVT) {
+                    uint16_t sh = (uint16_t) id(ble_hid_start);
+                    uint16_t eh = (uint16_t) id(ble_hid_end);
+                    id(ble_report_handles).clear();
+                    if (sh > 0 && eh >= sh && id(ble_peer_bda).size() == 6) {
+                      uint16_t count = 0;
+                      esp_ble_gattc_get_attr_count(gattc_if, (uint16_t) id(ble_conn_id), ESP_GATT_DB_CHARACTERISTIC, sh, eh, 0, &count);
+                      if (count > 0) {
+                        std::vector<esp_gattc_char_elem_t> chars(count);
+                        if (esp_ble_gattc_get_all_char(gattc_if, (uint16_t) id(ble_conn_id), sh, eh, chars.data(), &count, 0) == ESP_GATT_OK) {
+                          esp_bd_addr_t bda;
+                          memcpy(bda, id(ble_peer_bda).data(), 6);
+                          for (uint16_t i = 0; i < count; i++) {
+                            if (chars[i].uuid.len == ESP_UUID_LEN_16 &&
+                                (chars[i].uuid.uuid.uuid16 == 0x2A4D || chars[i].uuid.uuid.uuid16 == 0x2A22) &&
+                                (chars[i].properties & ESP_GATT_CHAR_PROP_BIT_NOTIFY)) {
+                              uint16_t rh = chars[i].char_handle;
+                              id(ble_report_handles).push_back((int) rh);
+                              esp_ble_gattc_register_for_notify(gattc_if, bda, rh);
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (!id(ble_report_handles).empty()) {
+                      id(bt_status) = std::string(id(ui_de) ? "Aktiv: " : "Active: ") + (id(ble_saved_name).empty() ? std::string("BLE KB") : id(ble_saved_name));
+                    } else {
+                      id(bt_status) = id(ui_de) ? "Verbunden (kein HID)" : "Connected (no HID)";
+                    }
+                    if (id(seite) == 18) id(nur_zeichnen).execute();
+                  } else if (event == ESP_GATTC_REG_FOR_NOTIFY_EVT) {
+                    if (param->reg_for_notify.status == ESP_GATT_OK) {
+                      uint16_t sh = (uint16_t) id(ble_hid_start);
+                      uint16_t eh = (uint16_t) id(ble_hid_end);
+                      uint16_t rh = param->reg_for_notify.handle;
+                      uint16_t ccount = 0;
+                      if (esp_ble_gattc_get_attr_count(gattc_if, (uint16_t) id(ble_conn_id), ESP_GATT_DB_DESCRIPTOR, sh, eh, rh, &ccount) == ESP_GATT_OK && ccount > 0) {
+                        std::vector<esp_gattc_descr_elem_t> descrs(ccount);
+                        if (esp_ble_gattc_get_all_descr(gattc_if, (uint16_t) id(ble_conn_id), rh, descrs.data(), &ccount, 0) == ESP_GATT_OK) {
+                          for (uint16_t j = 0; j < ccount; j++) {
+                            if (descrs[j].uuid.len == ESP_UUID_LEN_16 && descrs[j].uuid.uuid.uuid16 == 0x2902) {
+                              uint16_t notify_en = 0x0001;
+                              esp_ble_gattc_write_char_descr(gattc_if, (uint16_t) id(ble_conn_id), descrs[j].handle,
+                                                             sizeof(notify_en), (uint8_t *) &notify_en,
+                                                             ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
+                            }
+                          }
+                        }
+                      }
+                    }
+                  } else if (event == ESP_GATTC_NOTIFY_EVT) {
+                    if (param->notify.value && param->notify.value_len >= 3) {
+                      const uint8_t *raw = param->notify.value;
+                      uint16_t len = param->notify.value_len;
+                      // 8 Byte [mod, 0, k1..k6] oder 9 Byte [report_id, mod, 0, k1..k6]
+                      const uint8_t *data = (len >= 9 && raw[0] != 0 && raw[2] == 0) ? (raw + 1) : raw;
+                      if (data != raw) len -= 1;
+                      const uint8_t mod = data[0];
+                      const bool shift = (mod & 0x22) != 0;
+                      const bool ctrl = (mod & 0x11) != 0, alt = (mod & 0x04) != 0, meta = (mod & 0x88) != 0;
+                      const bool altgr = (mod & 0x40) != 0 || (ctrl && alt);   // AltGr = rechte Alt oder Strg+Alt
+                      static uint8_t prev_keys[6] = {0};
+                      static uint8_t held_code = 0;
+                      static bool caps = false;
+                      const bool de_kb = (id(ble_layout) == 0);
+                      // HID-Code -> Token (UTF-8-Zeichen oder Tastenname); leer = ignorieren
+                      auto tok = [&](uint8_t u) -> std::string {
+                        switch (u) {
+                          case 0x28: case 0x58: return "enter";
+                          case 0x2A: return "backspace";
+                          case 0x2C: return "space";
+                          case 0x29: return "esc";
+                          case 0x2B: return "tab";
+                          case 0x4C: return "delete";
+                          case 0x4F: return "right";
+                          case 0x50: return "left";
+                          case 0x51: return "down";
+                          case 0x52: return "up";
+                        }
+                        if ((ctrl || alt || meta) && !altgr) return "";   // Strg+C usw. nicht als Text
+                        if (u >= 0x04 && u <= 0x1D) {
+                          char c = (char) ('a' + (u - 0x04));
+                          if (de_kb && c == 'y') c = 'z'; else if (de_kb && c == 'z') c = 'y';
+                          if (altgr && de_kb) {
+                            if (c == 'q') return "@";
+                            if (c == 'e') return "€";
+                            if (c == 'm') return "µ";
+                            return "";
+                          }
+                          if (shift != caps) c = (char) (c - 32);
+                          return std::string(1, c);
+                        }
+                        if (u >= 0x54 && u <= 0x63) {   // Ziffernblock
+                          static const char *kp[] = {"/", "*", "-", "+", "enter", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ","};
+                          const char *r = kp[u - 0x54];
+                          if (u == 0x63 && !de_kb) r = ".";
+                          return r;
+                        }
+                        if (de_kb) {
+                          if (u >= 0x1E && u <= 0x27) {
+                            static const char *n0[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
+                            static const char *n1[] = {"!", "\"", "§", "$", "%", "&", "/", "(", ")", "="};
+                            static const char *n2[] = {"", "²", "³", "", "", "", "{", "[", "]", "}"};
+                            const int i = u - 0x1E;
+                            return altgr ? n2[i] : (shift ? n1[i] : n0[i]);
+                          }
+                          switch (u) {
+                            case 0x2D: return altgr ? "\\" : (shift ? "?" : "ß");
+                            case 0x2E: return altgr ? "" : (shift ? "`" : "´");
+                            case 0x2F: return altgr ? "" : ((shift != caps) ? "Ü" : "ü");
+                            case 0x30: return altgr ? "~" : (shift ? "*" : "+");
+                            case 0x31: case 0x32: return altgr ? "" : (shift ? "'" : "#");
+                            case 0x33: return altgr ? "" : ((shift != caps) ? "Ö" : "ö");
+                            case 0x34: return altgr ? "" : ((shift != caps) ? "Ä" : "ä");
+                            case 0x35: return altgr ? "" : (shift ? "°" : "^");
+                            case 0x36: return altgr ? "" : (shift ? ";" : ",");
+                            case 0x37: return altgr ? "" : (shift ? ":" : ".");
+                            case 0x38: return altgr ? "" : (shift ? "_" : "-");
+                            case 0x64: return altgr ? "|" : (shift ? ">" : "<");
+                          }
+                          return "";
+                        }
+                        // US-Layout
+                        if (altgr) return "";
+                        if (u >= 0x1E && u <= 0x26) {
+                          static const char *n0 = "123456789";
+                          static const char *n1 = "!@#$%^&*(";
+                          return std::string(1, shift ? n1[u - 0x1E] : n0[u - 0x1E]);
+                        }
+                        switch (u) {
+                          case 0x27: return shift ? ")" : "0";
+                          case 0x2D: return shift ? "_" : "-";
+                          case 0x2E: return shift ? "+" : "=";
+                          case 0x2F: return shift ? "{" : "[";
+                          case 0x30: return shift ? "}" : "]";
+                          case 0x31: case 0x64: return shift ? "|" : "\\";
+                          case 0x33: return shift ? ":" : ";";
+                          case 0x34: return shift ? "\"" : "'";
+                          case 0x35: return shift ? "~" : "`";
+                          case 0x36: return shift ? "<" : ",";
+                          case 0x37: return shift ? ">" : ".";
+                          case 0x38: return shift ? "?" : "/";
+                        }
+                        return "";
+                      };
+                      const int nk = std::max(0, std::min<int>(len, 8) - 2);
+                      std::string neu, held_tok;
+                      for (int i = 0; i < nk; i++) {
+                        uint8_t k = data[i + 2];
+                        if (k == 0 || k == 1) continue;   // 1 = Rollover-Fehler
+                        bool already = false;
+                        for (int p = 0; p < 6; p++) { if (prev_keys[p] == k) { already = true; break; } }
+                        if (already) continue;
+                        if (k == 0x39) { caps = !caps; continue; }   // Feststelltaste
+                        std::string t = tok(k);
+                        if (t.empty()) continue;
+                        neu += t;
+                        neu += '\x1f';
+                        held_tok = t;
+                        held_code = k;
+                      }
+                      bool held_still = false;
+                      for (int i = 0; i < nk; i++) if (data[i + 2] == held_code && held_code != 0) held_still = true;
+                      for (int i = 0; i < 6; i++) prev_keys[i] = (i < nk) ? data[i + 2] : 0;
+                      SemaphoreHandle_t mx = (SemaphoreHandle_t) id(ble_key_mtx);
+                      if (mx != nullptr && xSemaphoreTake(mx, pdMS_TO_TICKS(20)) == pdTRUE) {
+                        if (!neu.empty() && id(ble_key_queue).size() < 512) id(ble_key_queue) += neu;
+                        if (!held_tok.empty()) { id(ble_held) = held_tok; id(ble_held_t) = millis(); }
+                        else if (!held_still) { id(ble_held).clear(); held_code = 0; }
+                        xSemaphoreGive(mx);
+                      }
+                    }
+                  } else if (event == ESP_GATTC_DISCONNECT_EVT) {
+                    id(ble_hid_connected) = false;
+                    id(ble_report_handles).clear();
+                    id(bt_status) = id(ui_de) ? "Getrennt, verbinde neu …" : "Disconnected, reconnecting …";
+                    if (id(seite) == 18) id(nur_zeichnen).execute();
+                  }
+                });
+                esp_ble_gattc_app_register(0);
+                id(ble_inited) = true;
+              }
+            } else if (!id(ble_hid_connected)) {
+              id(ble_scanning) = true;
+              esp_ble_gap_start_scanning(10);
+            }
+          } else {
+            esp_ble_gap_stop_scanning();
+            id(ble_scanning) = false;
+            if (id(ble_hid_connected) && id(ble_gattc_if) != ESP_GATT_IF_NONE) {
+              esp_ble_gattc_close((esp_gatt_if_t) id(ble_gattc_if), (uint16_t) id(ble_conn_id));
+            }
+            id(ble_hid_connected) = false;
+            id(ble_report_handles).clear();
+            id(ble_key_queue).clear();
+          }
+          #else
+          (void) enable;
+          #endif
+  - id: ble_connect_idx
+    mode: restart
+    parameters: {idx: int}
+    then:
+      - lambda: |-
+          #ifdef CONFIG_BT_BLE_ENABLED
+          if (!id(bt_an) || idx < 0 || idx >= (int) id(ble_dev_bdas).size()) return;
+          esp_ble_gap_stop_scanning();
+          id(ble_scanning) = false;
+          id(ble_saved_bda) = id(ble_dev_bdas)[idx];
+          id(ble_saved_name) = id(ble_dev_names)[idx];
+          id(ble_saved_type) = id(ble_dev_types)[idx];
+          id(bt_status) = std::string(id(ui_de) ? "Verbinde: " : "Connecting: ") + id(ble_saved_name);
+          #else
+          (void) idx;
+          #endif
+      - delay: 200ms
+      - lambda: |-
+          #ifdef CONFIG_BT_BLE_ENABLED
+          if (!id(bt_an) || idx < 0 || idx >= (int) id(ble_dev_bdas).size()) return;
+          unsigned int b[6] = {0};
+          if (sscanf(id(ble_saved_bda).c_str(), "%02X:%02X:%02X:%02X:%02X:%02X",
+                     &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+            esp_bd_addr_t bda;
+            for (int i = 0; i < 6; i++) bda[i] = (uint8_t) b[i];
+            id(ble_peer_bda).assign(bda, bda + 6);
+            if (id(ble_gattc_if) != ESP_GATT_IF_NONE) {
+              esp_err_t err = esp_ble_gattc_open((esp_gatt_if_t) id(ble_gattc_if), bda, (esp_ble_addr_type_t) id(ble_saved_type), true);
+              if (err != ESP_OK) {
+                char ebuf[40];
+                snprintf(ebuf, sizeof(ebuf), "Open-Fehler (%d)", (int) err);
+                id(bt_status) = ebuf;
+                if (id(seite) == 18) id(nur_zeichnen).execute();
+              }
+            }
+          }
+          #endif
+  - id: cover_laden
+    mode: restart
+    then:
+      - lambda: |-
+          if (!id(spotify_uhr) && id(seite) != 7) return;
+          std::string u = id(ha_cover).has_state() ? id(ha_cover).state : "";
+          if (u.empty() || u == "-" || u == "unknown" || u == "unavailable") {
+            id(cover_soll) = "";
+          } else if (u.rfind("http", 0) == 0) {
+            id(cover_soll) = u;
+          } else {
+            std::string base = id(apps).pref_get("ha_url");
+            while (!base.empty() && base.back() == '/') base.pop_back();
+            id(cover_soll) = base.empty() ? "" : (base + u);
+          }
+      - if:
+          condition:
+            lambda: 'return !id(cover_soll).empty() && id(cover_soll) != id(cover_ist) && (id(spotify_uhr) || id(seite) == 7);'
+          then:
+            - lambda: 'id(cover_ist) = ""; id(cover_fehler) = false;'
+            - online_image.set_url:
+                id: cover_bild
+                url: !lambda 'return id(cover_soll);'
+            - component.update: cover_bild
+          else:
+            - if:
+                condition: {lambda: 'return id(cover_soll).empty() && !id(cover_ist).empty();'}
+                then:
+                  - lambda: 'id(cover_ist) = "";'
+                  - if:
+                      condition: {lambda: 'return id(seite) == 7 || (id(seite) == 0 && id(spotify_uhr));'}
+                      then: [script.execute: nur_zeichnen]
+
+  - id: piep
+    mode: restart
+    then:
+      - if:
+          condition: {lambda: 'return id(ton_an);'}
+          then:
+            - light.turn_on: {id: buzzer, brightness: 30%}
+            - delay: 50ms
+            - light.turn_off: buzzer
+
+  - id: nur_zeichnen
+    mode: restart
+    then:
+      - if:
+          condition: {lambda: 'return id(epaper_display).is_updating();'}
+          then:
+            - wait_until:
+                condition: {lambda: 'return !id(epaper_display).is_updating();'}
+                timeout: 5s
+      - lambda: |-
+          if (id(ghost_schutz) && !id(boot_splash)) {
+            id(teil_updates)++;
+            if (id(teil_updates) >= std::max(4, id(ghost_schwelle))) {
+              id(teil_updates) = 0;
+              id(epaper_display).request_full_update();
+            }
+          }
+      - component.update: epaper_display
+
+  - id: lage_setzen
+    mode: restart
+    parameters: {d: int}
+    then:
+      - lambda: |-
+          using namespace esphome::display;
+          const DisplayRotation r[] = {DISPLAY_ROTATION_0_DEGREES, DISPLAY_ROTATION_90_DEGREES,
+                                       DISPLAY_ROTATION_180_DEGREES, DISPLAY_ROTATION_270_DEGREES};
+          id(drehung) = d & 3;
+          id(lage_kandidat) = id(drehung);
+          id(epaper_display).set_rotation(r[id(drehung)]);
+      - script.execute: nur_zeichnen
+
+  - id: blaettern
+    mode: restart
+    parameters: {r: int}
+    then:
+      - lambda: |-
+          std::vector<int> kreis = {0, 1};
+          if (id(ha_modus)) kreis.push_back(7);
+          kreis.push_back(11);
+          kreis.push_back(14);
+          kreis.push_back(15);
+          kreis.push_back(16);
+          kreis.push_back(17);
+          const int n = (int) kreis.size();
+          int p = 0;
+          for (int i = 0; i < n; i++) if (kreis[i] == id(seite)) p = i;
+          id(seite) = kreis[(p + (r > 0 ? 1 : n - 1)) % n];
+      - script.execute: piep
+      - script.execute: nur_zeichnen
+
+  - id: beruehrt
+    mode: queued
+    parameters: {x: int, y: int}
+    then:
+      - lambda: |-
+          std::string tun;
+          for (int i = (int) id(zonen).size() - 1; i >= 0; i--) {
+            const std::string &z = id(zonen)[i];
+            int zx, zy, zw, zh;
+            if (sscanf(z.c_str(), "%d,%d,%d,%d", &zx, &zy, &zw, &zh) != 4) continue;
+            if (x < zx || x >= zx + zw || y < zy || y >= zy + zh) continue;
+            size_t a = z.find(';');
+            tun = a != std::string::npos ? z.substr(a + 1) : "";
+            break;
+          }
+          if (tun.empty() && id(seite) == 0) tun = "seite:1";
+          if (!tun.empty()) id(ausfuehren).execute(tun);
+
+  - id: ausfuehren
+    mode: queued
+    parameters: {tun: string}
+    then:
+      - lambda: |-
+          std::vector<std::string> t;
+          { size_t a = 0; while (true) { size_t e = tun.find(':', a); t.push_back(tun.substr(a, e == std::string::npos ? std::string::npos : e - a)); if (e == std::string::npos) break; a = e + 1; } }
+          while (t.size() < 3) t.push_back("");
+          const std::string &art = t[0];
+          bool zeichnen = false;
+          if (art == "seite") {
+            id(seite) = atoi(t[1].c_str());
+            if (id(seite) == 7 || (id(seite) == 0 && id(spotify_uhr))) id(cover_laden).execute();
+            zeichnen = true;
+          } else if (art == "musik") {
+            id(apps).ha_call("script.sticky_musik", {{"befehl", t[1]}});
+          } else if (art == "app") {
+            id(apps).set_launch_arg(t[2]);
+            id(seite) = 30;
+            id(apps).start(t[1]);
+            id(piep).execute();
+            return;
+          } else if (art == "regal" || art == "buch") {
+            const auto &regal = id(apps).shelf();
+            int n = art == "buch" ? atoi(t[1].c_str()) : -1;
+            id(apps).set_launch_arg(n >= 0 && n < (int) regal.size() ? "open:" + regal[n].path : std::string("shelf"));
+            id(seite) = 30;
+            id(apps).start("sdkarte");
+            id(piep).execute();
+            return;
+          } else if (art == "appseite") {
+            id(app_seite) += atoi(t[1].c_str());
+            zeichnen = true;
+          } else if (art == "lang") {
+            id(apps).pref_set("lang", t[1]);
+            id(apps).pref_set("kb_lang", t[1]);
+            zeichnen = true;
+          } else if (art == "modus") {
+            id(ha_modus) = (t[1] == "ha");
+            id(ha_modus_schalter).publish_state(id(ha_modus));
+            zeichnen = true;
+          } else if (art == "logo") {
+            id(logo_anzeigen) = (t[1] == "1");
+            id(logo_schalter).publish_state(id(logo_anzeigen));
+            zeichnen = true;
+          } else if (art == "bt") {
+            id(bt_an) = (t[1] == "1");
+            id(bt_status) = id(bt_an) ? (id(ui_de) ? "Bluetooth bereit" : "Bluetooth ready") : (id(ui_de) ? "Bluetooth aus" : "Bluetooth off");
+            id(bt_schalter).publish_state(id(bt_an));
+            if (id(bt_an)) {
+              id(ble_dev_names).clear();
+              id(ble_dev_bdas).clear();
+              id(ble_dev_types).clear();
+            }
+            id(ble_hid_ctrl).execute(id(bt_an));
+            zeichnen = true;
+          } else if (art == "btscan") {
+            if (!id(bt_an)) {
+              id(bt_an) = true;
+              id(bt_schalter).publish_state(true);
+            }
+            id(ble_dev_names).clear();
+            id(ble_dev_bdas).clear();
+            id(ble_dev_types).clear();
+            id(bt_status) = id(ui_de) ? "Suche Geräte …" : "Scanning …";
+            id(ble_hid_ctrl).execute(true);
+            zeichnen = true;
+          } else if (art == "btconn") {
+            id(ble_connect_idx).execute(atoi(t[1].c_str()));
+            zeichnen = true;
+          } else if (art == "btlayout") {
+            id(ble_layout) = atoi(t[1].c_str()) & 1;
+            zeichnen = true;
+          } else if (art == "stab") {
+            id(settings_tab) = atoi(t[1].c_str());
+            zeichnen = true;
+          } else if (art == "tutseite") {
+            id(tut_seite) = (id(tut_seite) + atoi(t[1].c_str())) % 5;
+            zeichnen = true;
+          } else if (art == "ghost") {
+            if (t[1] == "now") {
+              id(teil_updates) = 0;
+              id(epaper_display).request_full_update();
+            } else {
+              id(ghost_schutz) = (t[1] == "1");
+            }
+            zeichnen = true;
+          } else if (art == "uhrstil") {
+            id(uhr_stil) = atoi(t[1].c_str()) % 3;
+            zeichnen = true;
+          } else if (art == "spotuhr") {
+            id(spotify_uhr) = (t[1] == "1");
+            if (id(spotify_uhr)) id(cover_laden).execute();
+            zeichnen = true;
+          } else if (art == "nacht") {
+            id(nacht_an) = (t[1] == "1");
+            zeichnen = true;
+          } else if (art == "nzeit") {
+            id(nacht_von) = atoi(t[1].c_str());
+            id(nacht_bis) = atoi(t[2].c_str());
+            zeichnen = true;
+          } else if (art == "nstil") {
+            id(nacht_stil) = atoi(t[1].c_str()) % 3;
+            zeichnen = true;
+          } else if (art == "leiste") {
+            const std::string &c = t[1];
+            id(leiste_offen) = false;
+            if (c == "appzurueck") {
+              if (id(seite) == 30) { id(nur_zeichnen).execute(); id(apps).back(); }
+              else id(nur_zeichnen).execute();
+            } else if (c == "zurueck") {
+              if (id(seite) == 30) { id(apps).stop(); id(seite) = 1; }
+              else if (id(seite) == 1) id(seite) = 0;
+              else if (id(seite) != 0) id(seite) = 1;
+              zeichnen = true;
+            } else if (c == "home") {
+              if (id(seite) == 30) id(apps).stop();
+              id(seite) = 0;
+              zeichnen = true;
+            } else if (c == "refresh") {
+              id(epaper_display).request_full_update();
+              zeichnen = true;
+            } else if (c == "sperre") {
+              id(touch_sperre).turn_on();
+            } else if (c == "wlan") {
+              id(apps).wifi_toggle();
+              zeichnen = true;
+            } else if (c == "bt") {
+              id(bt_schalter).toggle();
+            } else if (c == "ton") {
+              id(ton_schalter).toggle();
+            } else if (c == "auto") {
+              id(auto_drehen).toggle();
+              zeichnen = true;
+            } else if (c == "um") {
+              if (id(drehung) & 1) id(hochkant_umkehren).toggle();
+              else id(quer_umkehren).toggle();
+            } else if (c == "modus") {
+              id(ha_modus) = !id(ha_modus);
+              id(ha_modus_schalter).publish_state(id(ha_modus));
+              zeichnen = true;
+            } else {
+              zeichnen = true;
+            }
+          } else if (art == "tmodus") {
+            id(timer_modus) = atoi(t[1].c_str()) % 3;
+            zeichnen = true;
+          } else if (art == "wecker") {
+            id(wecker_an) = !id(wecker_an);
+            if (!id(wecker_an)) { id(wecker_aktiv) = false; id(timer_alarm).stop(); id(buzzer).turn_off().perform(); }
+            zeichnen = true;
+          } else if (art == "wstd") {
+            id(wecker_hh) = (id(wecker_hh) + atoi(t[1].c_str()) + 24) % 24;
+            id(wecker_an) = true;
+            zeichnen = true;
+          } else if (art == "wmin") {
+            int tot = id(wecker_hh) * 60 + id(wecker_mm) + atoi(t[1].c_str());
+            tot = ((tot % 1440) + 1440) % 1440;
+            id(wecker_hh) = tot / 60;
+            id(wecker_mm) = tot % 60;
+            id(wecker_an) = true;
+            zeichnen = true;
+          } else if (art == "pomo") {
+            if (t[1] == "start") {
+              if (id(pomo_ende) != 0) { id(pomo_rest) = std::max(1, (int) ((int32_t) (id(pomo_ende) - millis()) / 1000)); id(pomo_ende) = 0; }
+              else { id(pomo_ende) = millis() + (uint32_t) id(pomo_rest) * 1000UL; if (id(pomo_ende) == 0) id(pomo_ende) = 1; }
+            } else if (t[1] == "skip") {
+              id(pomo_weiter).execute(false);
+            } else if (t[1] == "reset") {
+              id(pomo_ende) = 0; id(pomo_phase) = 0; id(pomo_runde) = 1; id(pomo_rest) = 1500;
+            }
+            zeichnen = true;
+          } else if (art == "timer") {
+            const bool laeuft = id(timer_ende) != 0;
+            if (t[1] == "start") {
+              if (laeuft) { id(timer_rest) = std::max(1, (int) ((int32_t) (id(timer_ende) - millis()) / 1000)); id(timer_ende) = 0; }
+              else { id(timer_ende) = millis() + (uint32_t) id(timer_rest) * 1000UL; id(timer_fertig) = false; }
+            } else if (t[1] == "reset") {
+              id(timer_ende) = 0; id(timer_rest) = id(timer_basis); id(timer_fertig) = false;
+            } else {
+              int d = atoi(t[1].c_str());
+              if (laeuft) {
+                int32_t rest = (int32_t) (id(timer_ende) - millis()) + d * 1000;
+                if (rest < 1000) rest = 1000;
+                id(timer_ende) = millis() + rest;
+              } else {
+                id(timer_rest) = std::max(60, std::min(99 * 60, id(timer_rest) + d));
+                id(timer_basis) = id(timer_rest);
+              }
+            }
+            zeichnen = true;
+          }
+          id(piep).execute();
+          if (zeichnen) id(nur_zeichnen).execute();
+
+  - id: timer_alarm
+    mode: restart
+    then:
+      - lambda: |-
+          if (id(seite) == 30) id(apps).stop();
+          id(leiste_offen) = false;
+          id(timer_fertig) = true;
+          id(seite) = 11;
+      - script.execute: nur_zeichnen
+      - repeat:
+          count: 15
+          then:
+            - if:
+                condition: {lambda: 'return !id(timer_fertig);'}
+                then: [script.stop: timer_alarm]
+            - light.turn_on: {id: buzzer, brightness: 60%}
+            - delay: 150ms
+            - light.turn_off: buzzer
+            - delay: 1500ms
+      - lambda: 'id(timer_fertig) = false;'
+      - script.execute: nur_zeichnen
+
+  - id: pomo_weiter
+    mode: queued
+    parameters: {automatisch: bool}
+    then:
+      - lambda: |-
+          const bool lief = id(pomo_ende) != 0 || automatisch;
+          if (id(pomo_phase) == 0) id(pomo_phase) = id(pomo_runde) >= 4 ? 2 : 1;
+          else { id(pomo_runde) = id(pomo_phase) == 2 ? 1 : id(pomo_runde) + 1; id(pomo_phase) = 0; }
+          const int d = id(pomo_phase) == 0 ? 1500 : (id(pomo_phase) == 1 ? 300 : 900);
+          if (lief) { id(pomo_ende) = millis() + (uint32_t) d * 1000UL; if (id(pomo_ende) == 0) id(pomo_ende) = 1; }
+          else id(pomo_rest) = d;
+
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          if (id(boot_splash) || !id(nacht_an) || id(seite) == 21) return;
+          if (id(timer_ende) != 0 || id(pomo_ende) != 0) return;
+          if (millis() - id(letzte_aktion) < 120000UL) return;
+          auto t = id(ntp_time).now();
+          if (!t.is_valid()) t = id(rtc_time).now();
+          if (!t.is_valid()) return;
+          int h = t.hour, v = id(nacht_von), b = id(nacht_bis);
+          bool in_night = (v < b) ? (h >= v && h < b) : (h >= v || h < b);
+          if (in_night) {
+            if (id(seite) == 30) id(apps).stop();
+            id(leiste_offen) = false;
+            id(seite) = 21;
+            id(nur_zeichnen).execute();
+          }
+  - interval: 150ms
+    then:
+      - lambda: |-
+          #ifdef CONFIG_BT_BLE_ENABLED
+          if (id(boot_splash) || !id(bt_an)) return;
+          SemaphoreHandle_t mx = (SemaphoreHandle_t) id(ble_key_mtx);
+          if (mx == nullptr) return;
+          std::string q, held;
+          uint32_t ht = 0;
+          if (xSemaphoreTake(mx, pdMS_TO_TICKS(20)) != pdTRUE) return;
+          q.swap(id(ble_key_queue));
+          held = id(ble_held);
+          ht = id(ble_held_t);
+          // Tastenwiederholung: nach 450 ms, dann alle 150 ms (nicht für esc/enter/tab)
+          if (!held.empty() && held != "esc" && held != "enter" && held != "tab" && millis() - ht > 450) {
+            q += held;
+            q += '\x1f';
+            id(ble_held_t) = millis() - 300;
+          }
+          xSemaphoreGive(mx);
+          if (q.empty()) return;
+          std::vector<std::string> toks;
+          size_t a = 0;
+          while (a < q.size()) {
+            size_t e = q.find('\x1f', a);
+            if (e == std::string::npos) e = q.size();
+            if (e > a) toks.push_back(q.substr(a, e - a));
+            a = e + 1;
+          }
+          // Schnellleiste offen: Esc schließt sie, sonst nichts verschlucken lassen
+          if (id(leiste_offen)) {
+            for (auto &t : toks) if (t == "esc") { id(leiste_offen) = false; id(nur_zeichnen).execute(); }
+            return;
+          }
+          if (id(seite) != 30) {
+            // Außerhalb einer App: Tippen öffnet Notizen, Esc geht zurück, Pfeile blättern
+            bool text = false;
+            for (auto &t : toks) if (t.size() <= 4 && t != "up" && t != "esc" && t != "tab" && t != "left" && t != "right" && t != "down") text = true;
+            if (text) {
+              id(seite) = 30;
+              id(apps).set_launch_arg("");
+              id(apps).start("notizen");
+              // Text für die nächste Runde aufheben, wenn die App läuft
+              if (xSemaphoreTake(mx, pdMS_TO_TICKS(20)) == pdTRUE) { id(ble_key_queue) = q + id(ble_key_queue); xSemaphoreGive(mx); }
+              return;
+            }
+            for (auto &t : toks) {
+              if (t == "esc") { id(seite) = id(seite) == 1 ? 0 : (id(seite) == 0 ? 0 : 1); id(nur_zeichnen).execute(); }
+            }
+            return;
+          }
+          for (auto &t : toks) {
+            if (t == "esc") { id(apps).back(); continue; }
+            id(apps).key(t.c_str(), "down");
+            id(apps).key(t.c_str(), "up");
+          }
+          id(nur_zeichnen).execute();
+          #endif
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(wecker_an) && !id(wecker_aktiv) && !id(boot_splash)) {
+            auto wt_now = id(ntp_time).now();
+            if (!wt_now.is_valid()) wt_now = id(rtc_time).now();
+            if (wt_now.is_valid() && wt_now.hour == id(wecker_hh) && wt_now.minute == id(wecker_mm) && wt_now.second == 0) {
+              id(wecker_aktiv) = true;
+              if (id(seite) == 30) id(apps).stop();
+              id(leiste_offen) = false;
+              id(seite) = 11;
+              id(timer_modus) = 2;
+              id(nur_zeichnen).execute();
+            }
+          }
+          if (id(pomo_ende) != 0) {
+            int32_t pr = (int32_t) (id(pomo_ende) - millis());
+            if (pr <= 0) {
+              id(pomo_weiter).execute(true);
+              if (id(seite) == 0 || id(seite) == 1 || id(seite) == 11) id(nur_zeichnen).execute();
+            } else {
+              static int pl = -1;
+              int pm = (pr + 59999) / 60000;
+              if (pm != pl) { pl = pm; if (id(seite) == 0 || id(seite) == 1 || id(seite) == 11) id(nur_zeichnen).execute(); }
+            }
+          }
+          if (id(timer_ende) != 0) {
+            int32_t rest = (int32_t) (id(timer_ende) - millis());
+            if (rest <= 0) { id(timer_ende) = 0; id(timer_rest) = id(timer_basis); id(timer_alarm).execute(); }
+            else {
+              static int tl = -1;
+              int tm = (rest + 59999) / 60000;
+              if (tm != tl) { tl = tm; if (id(seite) == 0 || id(seite) == 1 || id(seite) == 11) id(nur_zeichnen).execute(); }
+            }
+          }
+          if (!id(boot_splash) && id(ha_modus) && id(seite) == 0 && id(spotify_uhr)) {
+            static uint32_t last_cov_check = 0;
+            if (millis() - last_cov_check >= 15000UL) {
+              last_cov_check = millis();
+              id(cover_laden).execute();
+            }
+          }
+          #ifdef CONFIG_BT_BLE_ENABLED
+          {
+            static int last_hid_state = -1;
+            int cur_hid = (id(bt_an) && id(ble_hid_connected)) ? 1 : 0;
+            if (cur_hid != last_hid_state) {
+              last_hid_state = cur_hid;
+              id(ble_hid_status).publish_state(cur_hid ? "on" : "off");
+              id(apps).pref_set("ble_hid", cur_hid ? "1" : "0");
+            }
+          }
+          if (!id(boot_splash) && id(bt_an) && !id(ble_hid_connected) && !id(ble_scanning) && !id(ble_saved_bda).empty()) {
+            static uint32_t last_reconn = 0;
+            if (millis() - last_reconn >= 8000UL) {
+              last_reconn = millis();
+              unsigned int b[6] = {0};
+              if (id(ble_gattc_if) != ESP_GATT_IF_NONE &&
+                  sscanf(id(ble_saved_bda).c_str(), "%02X:%02X:%02X:%02X:%02X:%02X",
+                         &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+                esp_bd_addr_t bda;
+                for (int i = 0; i < 6; i++) bda[i] = (uint8_t) b[i];
+                id(ble_peer_bda).assign(bda, bda + 6);
+                esp_ble_gattc_open((esp_gatt_if_t) id(ble_gattc_if), bda, (esp_ble_addr_type_t) id(ble_saved_type), true);
+              }
+            }
+          }
+          #endif
+  # Bewegungssensor für Apps (nur wenn die laufende App ihn eingeschaltet hat): Werte + Schütteln erkennen
+  - interval: 50ms
+    then:
+      - lambda: |-
+          if (id(boot_splash) || id(seite) != 30 || !id(apps).motion_wanted_) return;
+          uint8_t reg = 0x28, d[6];
+          if (id(i2c_sensor).write_readv(0x6A, &reg, 1, d, 6) != esphome::i2c::ERROR_OK) return;
+          const float rx = (int16_t) (d[0] | (d[1] << 8)) / 16384.0f;
+          const float ry = (int16_t) (d[2] | (d[3] << 8)) / 16384.0f;
+          const float rz = (int16_t) (d[4] | (d[5] << 8)) / 16384.0f;
+          // Bildschirmachsen im Querformat (x rechts, y unten, z aus dem Bild), gemessen im Projekt inkpulse
+          id(apps).motion_[0] = -ry;
+          id(apps).motion_[1] = -rx;
+          id(apps).motion_[2] = -rz;
+          // Schütteln: mindestens 3 kräftige Ausschläge (über 0,6 g neben der Schwerkraft) innerhalb von 0,7 s
+          static uint32_t t_erst = 0, t_letzt = 0;
+          static int n = 0;
+          const uint32_t jetzt_ms = millis();
+          const float dyn = fabsf(sqrtf(rx * rx + ry * ry + rz * rz) - 1.0f);
+          if (dyn > 0.3f) id(bewegung_t) = jetzt_ms;
+          if (dyn > 0.6f) {
+            if (n == 0 || jetzt_ms - t_erst > 700) { n = 1; t_erst = jetzt_ms; } else n++;
+          }
+          if (n >= 3 && jetzt_ms - t_letzt > 1500) {
+            n = 0;
+            t_letzt = jetzt_ms;
+            id(apps).key("shake", "down");
+            id(apps).key("shake", "up");
+          }
+  - interval: 2s
+    then:
+      - lambda: |-
+          if (id(boot_splash)) return;
+          uint8_t reg = 0x28, d[6];
+          if (id(i2c_sensor).write_readv(0x6A, &reg, 1, d, 6) != esphome::i2c::ERROR_OK) return;
+          float ax = (int16_t) (d[0] | (d[1] << 8)) / 16384.0f;
+          float ay = (int16_t) (d[2] | (d[3] << 8)) / 16384.0f;
+          float az = (int16_t) (d[4] | (d[5] << 8)) / 16384.0f;
+          static uint32_t n = 0;
+          if (++n % 30 == 0) { id(lage_x).publish_state(ax); id(lage_y).publish_state(ay); id(lage_z).publish_state(az); }
+          int achse; float wert;
+          if (fabsf(ax) > fabsf(ay)) { achse = 0; wert = ax; } else { achse = 1; wert = ay; }
+          if (fabsf(wert) < 0.7f || fabsf(az) > 0.6f) { id(lage_zaehler) = 0; return; }
+          int vz = wert > 0 ? 1 : -1;
+          if (id(lage_achse) < 0 || id(lage_lernen)) { id(lage_achse) = achse; id(lage_vz) = vz; id(lage_lernen) = false; }
+          int nx = id(lage_achse) == 0 ? id(lage_vz) : 0, ny = id(lage_achse) == 1 ? id(lage_vz) : 0;
+          int cx = achse == 0 ? vz : 0, cy = achse == 1 ? vz : 0;
+          int skalar = nx * cx + ny * cy, kreuz = nx * cy - ny * cx;
+          int neu;
+          if (skalar > 0) neu = 0;
+          else if (skalar < 0) neu = 2;
+          else neu = ((kreuz > 0) != id(hochkant_umkehren).state) ? 1 : 3;
+          if (!(neu & 1) && id(quer_umkehren).state) neu ^= 2;
+          if (!id(auto_drehen).state) { id(lage_zaehler) = 0; return; }
+          if (id(bewegung_t) != 0 && millis() - id(bewegung_t) < 4000) { id(lage_zaehler) = 0; return; }   // beim Schütteln nicht drehen
+          if ((id(app_lage) == 1 && !(neu & 1)) || (id(app_lage) == 2 && (neu & 1))) { id(lage_zaehler) = 0; return; }
+          if (neu == id(drehung)) { id(lage_zaehler) = 0; return; }
+          if (neu != id(lage_kandidat)) { id(lage_kandidat) = neu; id(lage_zaehler) = 0; }
+          if (++id(lage_zaehler) < 2) return;
+          id(lage_zaehler) = 0;
+          id(lage_setzen).execute(neu);
+
+time:
+  - platform: pcf8563
+    i2c_id: i2c_sensor
+    id: rtc_time
+    address: 0x51
+    update_interval: never
+  - platform: sntp
+    id: ntp_time
+    timezone: "CET-1CEST,M3.5.0,M10.5.0/3"
+    on_time_sync:
+      then: [pcf8563.write_time: ]
+    on_time:
+      - seconds: 0
+        then:
+          - if:
+              condition: {lambda: 'return id(seite) == 0 && !id(boot_splash);'}
+              then: [script.execute: nur_zeichnen]
+
+display:
+  - platform: epaper_spi
+    id: epaper_display
+    model: seeed-reterminal-sticky
+    update_interval: never
+    full_update_every: 30
+    lambda: |-
+      const auto S = COLOR_OFF;
+      const auto W = COLOR_ON;
+      const bool de = id(apps).pref_get("lang") == "de";
+      id(ui_de) = de;
+      const bool hoch = id(drehung) & 1;
+      const int BW = hoch ? 480 : 800, BH = hoch ? 800 : 480;
+      const int m = 16, gap = 12, yende = BH - 8;
+      it.fill(W);
+      id(zonen).clear();
+
+      // 1. Boot splash screen
+      if (id(boot_splash)) {
+        const int iw = id(inkotope_logo).get_width(), ih = id(inkotope_logo).get_height();
+        it.image((BW - iw) / 2, (BH - ih) / 2, id(inkotope_logo), W, S);
+        return;
+      }
+
+      auto zone = [&](int x, int y, int w, int h, const std::string &cmd) {
+        char b[40];
+        snprintf(b, sizeof(b), "%d,%d,%d,%d;", x, y, w, h);
+        id(zonen).push_back(std::string(b) + cmd);
+      };
+      auto breite = [&](const std::string &t, esphome::font::Font *f) -> int {
+        int x1, y1, w, h;
+        it.get_text_bounds(0, 0, t.c_str(), f, TextAlign::TOP_LEFT, &x1, &y1, &w, &h);
+        return w;
+      };
+      auto passt = [&](std::string t, esphome::font::Font *f, int b) -> std::string {
+        if (breite(t, f) <= b) return t;
+        while (t.size() > 1) {
+          size_t p = t.size() - 1;
+          while (p > 0 && ((unsigned char) t[p] & 0xC0) == 0x80) p--;
+          t = t.substr(0, p);
+          if (breite(t + "...", f) <= b) return t + "...";
+        }
+        return t;
+      };
+      auto schrift = [&](const std::string &t, std::vector<esphome::font::Font *> fs, int b) -> esphome::font::Font * {
+        for (auto *f : fs) if (breite(t, f) <= b) return f;
+        return fs.back();
+      };
+      auto rund = [&](int x, int y, int w, int h, int r, Color c) { esphome::inkapp::fast_rrect(it, x, y, w, h, r, c); };
+      auto karte = [&](int x, int y, int w, int h, bool inv) {
+        rund(x, y, w, h, 12, S);
+        if (!inv) rund(x + 2, y + 2, w - 4, h - 4, 10, W);
+      };
+      auto knopf_text = [&](int x, int y, int w, int h, const std::string &t, bool inv) {
+        karte(x, y, w, h, inv);
+        auto *f = schrift(t, {id(f_mittel), id(f_text_b), id(f_label)}, w - 12);
+        it.print(x + w / 2, y + h / 2, f, inv ? W : S, TextAlign::CENTER, passt(t, f, w - 12).c_str());
+      };
+
+      auto jetzt = id(ntp_time).now();
+      if (!jetzt.is_valid()) jetzt = id(rtc_time).now();
+      char bat_s[16];
+      if (id(battery_level).has_state() && !isnan(id(battery_level).state))
+        snprintf(bat_s, sizeof(bat_s), "%.0f %%", id(battery_level).state);
+      else snprintf(bat_s, sizeof(bat_s), "-");
+
+      const int sn = id(seite);
+      // Quick Bar overlay (drawn at end)
+      auto leiste = [&]() {
+        const bool app = sn == 30;
+        const bool autod = id(auto_drehen).state;
+        const bool w_on = id(apps).wifi_on();
+        struct LE { const char *icon; const char *name; const char *cmd; bool aktiv; };
+        std::vector<LE> ls;
+        if (app) ls.push_back({"\U000F004D", de ? "Zurück" : "Back", "leiste:appzurueck", false});
+        ls.push_back({app ? "\U000F0206" : "\U000F004D", app ? (de ? "Beenden" : "Close") : (de ? "Zurück" : "Back"), "leiste:zurueck", false});
+        ls.push_back({"\U000F02DC", de ? "Uhr" : "Clock", "leiste:home", false});
+        ls.push_back({"\U000F0450", "Refresh", "leiste:refresh", false});
+        ls.push_back({"\U000F033E", de ? "Sperren" : "Lock", "leiste:sperre", false});
+        ls.push_back({w_on ? "\U000F05A9" : "\U000F05AA", w_on ? (de ? "WLAN an" : "Wi-Fi on") : (de ? "WLAN aus" : "Wi-Fi off"), "leiste:wlan", w_on});
+        {
+          const bool b_on = id(bt_an), b_kb = id(ble_hid_connected) && !id(ble_report_handles).empty();
+          ls.push_back({b_kb ? "\U000F00B1" : (b_on ? "\U000F00AF" : "\U000F00B2"),
+                        b_kb ? (de ? "Tastatur" : "Keyboard") : (b_on ? (de ? "BT an" : "BT on") : (de ? "BT aus" : "BT off")),
+                        "leiste:bt", b_on});
+        }
+        ls.push_back({id(ton_an) ? "\U000F057E" : "\U000F0581", id(ton_an) ? (de ? "Ton an" : "Sound on") : (de ? "Ton aus" : "Sound off"), "leiste:ton", id(ton_an)});
+        ls.push_back({autod ? "\U000F0475" : "\U000F0478", autod ? (de ? "Auto-Lage" : "Auto-Rot.") : (de ? "Lage fest" : "Locked"), "leiste:auto", autod});
+        ls.push_back({"\U000F0467", id(ha_modus) ? "Mode: HA" : "Mode: Solo", "leiste:modus", id(ha_modus)});
+        const int n = ls.size();
+        const int cols = hoch ? 3 : (n > 8 ? 5 : n), rows = (n + cols - 1) / cols;
+        const int rnd = 12, lg = 10, kopf = 44, bh = hoch ? 96 : 86;
+        const int ph = kopf + rows * bh + (rows - 1) * lg + 24;
+        const int bw = (BW - 2 * rnd - (cols - 1) * lg) / cols;
+        zone(0, 0, BW, BH, "leiste:zu");
+        zone(0, 0, BW, ph, "");
+        esphome::inkapp::fast_fill(it, 0, 0, BW, ph, S);
+        esphome::inkapp::fast_fill(it, 0, ph, BW, 3, W);
+        esphome::inkapp::fast_fill(it, 0, ph + 3, BW, 3, S);
+        std::string kz = (jetzt.is_valid() ? jetzt.strftime("%H:%M") : std::string("--:--")) + (de ? "  ·  Akku " : "  ·  Battery ") + bat_s;
+        it.print(rnd + 4, kopf / 2 + 2, id(f_text_b), W, TextAlign::CENTER_LEFT, kz.c_str());
+        if (!hoch)
+          it.print(BW - rnd - 4, kopf / 2 + 2, id(f_label), W, TextAlign::CENTER_RIGHT, de ? "nach oben wischen = schließen" : "swipe up to close");
+        for (int i = 0; i < n; i++) {
+          const int x = rnd + (i % cols) * (bw + lg), y = kopf + (i / cols) * (bh + lg);
+          const auto &e = ls[i];
+          rund(x, y, bw, bh, 12, W);
+          if (!e.aktiv) rund(x + 3, y + 3, bw - 6, bh - 6, 10, S);
+          auto fg = e.aktiv ? S : W;
+          it.print(x + bw / 2, y + 10, id(i_mittel), fg, TextAlign::TOP_CENTER, e.icon);
+          auto *lf = schrift(e.name, {id(f_label), id(a_13)}, bw - 8);
+          it.print(x + bw / 2, y + bh - 12, lf, fg, TextAlign::BOTTOM_CENTER, passt(e.name, lf, bw - 8).c_str());
+          zone(x, y, bw, bh, e.cmd);
+        }
+        esphome::inkapp::fast_fill(it, BW / 2 - 32, ph - 14, 64, 5, W);
+      };
+      struct AmEnde { std::function<void()> f; ~AmEnde() { f(); } };
+      AmEnde am_ende{[&]() {
+        if (id(leiste_offen)) leiste();
+      }};
+
+      if (sn == 30) {
+        id(apps).draw(it);
+        if (id(touch_gesperrt) && !id(leiste_offen)) {
+          rund(BW - 44, 6, 38, 34, 8, S);
+          it.print(BW - 25, 23, id(i_klein), W, TextAlign::CENTER, "\U000F033E");
+        }
+        return;
+      }
+
+      const bool timer_laeuft = id(timer_ende) != 0;
+      const int timer_sek = timer_laeuft ? std::max(0, (int) ((int32_t) (id(timer_ende) - millis()) / 1000)) : id(timer_rest);
+      const bool pomo_laeuft = id(pomo_ende) != 0;
+      const int pomo_sek = pomo_laeuft ? std::max(0, (int) ((int32_t) (id(pomo_ende) - millis()) / 1000)) : id(pomo_rest);
+      const char *pomo_name = id(pomo_phase) == 0 ? (de ? "Fokus" : "Focus") : (id(pomo_phase) == 1 ? (de ? "Pause" : "Break") : (de ? "Lange Pause" : "Long Break"));
+
+      // ======================= Page 21: Night Mode =======================
+      if (sn == 21) {
+        zone(0, 0, BW, BH, "seite:0");
+        const int ns = id(nacht_stil);
+        if (ns == 0) {
+          const int max_w = hoch ? std::min(380, BW - 2 * m - 16) : std::min(720, BW - 2 * m);
+          auto *limg = hoch ? id(inkotope_logo_small) : id(inkotope_logo);
+          const int iw = limg->get_width(), ih = limg->get_height();
+          if (iw > 0 && ih > 0) {
+            if (iw <= max_w) {
+              it.image((BW - iw) / 2, (BH - ih) / 2 - 20, limg, W, S);
+            } else {
+              const float sk = (float) max_w / (float) iw;
+              const int dw = std::max(1, (int) (iw * sk));
+              const int dh = std::max(1, (int) (ih * sk));
+              const int ox = (BW - dw) / 2;
+              const int oy = (BH - dh) / 2 - 20;
+              for (int yy = 0; yy < dh; yy++) {
+                const int sy = std::min(ih - 1, (int) (yy / sk));
+                for (int xx = 0; xx < dw; xx++) {
+                  const int sx = std::min(iw - 1, (int) (xx / sk));
+                  Color c = limg->get_pixel(sx, sy, COLOR_ON, COLOR_OFF);
+                  if (c.r < 128 || c.g < 128 || c.b < 128) {
+                    it.draw_pixel_at(ox + xx, oy + yy, S);
+                  }
+                }
+              }
+            }
+          }
+        } else if (ns == 1 && jetzt.is_valid()) {
+          char zt[8];
+          snprintf(zt, sizeof(zt), "%02d:%02d", jetzt.hour, jetzt.minute);
+          it.print(BW / 2, BH / 2 - 40, id(f_timer), S, TextAlign::CENTER, zt);
+        } else {
+          it.print(BW / 2, BH / 2 - 90, id(i_gross), S, TextAlign::CENTER, "\U000F0594");
+          it.print(BW / 2, BH / 2 - 10, id(f_kopf), S, TextAlign::CENTER, de ? "Gute Nacht" : "Good Night");
+        }
+        char nf[64];
+        snprintf(nf, sizeof(nf), "%s %02d:00 - %02d:00  ·  %s", de ? "Nachtmodus" : "Night Mode", id(nacht_von), id(nacht_bis), de ? "Tippen weckt" : "Tap to wake");
+        rund(m, BH - 56, BW - 2 * m, 42, 12, S);
+        it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, nf);
+        return;
+      }
+
+      // ======================= Page 0: Clock (Classic / Minimal / Analog) + Optional Logo =======================
+      if (sn == 0) {
+        zone(0, 0, BW, BH, "seite:1");
+        // Check Spotify Cover Mode first so we can hide the logo in landscape mode
+        bool spot_aktiv = false;
+        std::string sp_player, sp_title, sp_artist;
+        if (id(spotify_uhr) && id(ha_modus) && id(ha_musik).has_state()) {
+          std::string ms = id(ha_musik).state;
+          std::vector<std::string> mf;
+          size_t a = 0;
+          while (true) { size_t e = ms.find('|', a); mf.push_back(ms.substr(a, e == std::string::npos ? std::string::npos : e - a)); if (e == std::string::npos) break; a = e + 1; }
+          while (mf.size() < 5) mf.push_back("");
+          if ((mf[1] == "spielt" || mf[1] == "playing") && !mf[2].empty()) {
+            spot_aktiv = true;
+            sp_player = mf[0]; sp_title = mf[2]; sp_artist = mf[3];
+          }
+        }
+        const bool show_logo = id(logo_anzeigen) && !(spot_aktiv && !hoch);
+        if (show_logo) {
+          const int lw = id(inkotope_logo_small).get_width();
+          it.image((BW - lw) / 2, hoch ? 14 : 6, id(inkotope_logo_small), W, S);
+        }
+        if (id(touch_gesperrt)) {
+          it.print(BW - 12, 10, id(i_klein), S, TextAlign::TOP_RIGHT, "\U000F033E");
+        }
+        if (!jetzt.is_valid()) {
+          it.print(BW / 2, BH / 2, id(f_mittel), S, TextAlign::CENTER, de ? "Uhrzeit wird geholt ..." : "Syncing time ...");
+          return;
+        }
+        const char *wt_de[] = {"SONNTAG","MONTAG","DIENSTAG","MITTWOCH","DONNERSTAG","FREITAG","SAMSTAG"};
+        const char *wt_en[] = {"SUNDAY","MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"};
+        const char *mo_de[] = {"Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"};
+        const char *mo_en[] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
+        char hh[4], mi[4], datum[48];
+        snprintf(hh, sizeof(hh), "%02d", jetzt.hour);
+        snprintf(mi, sizeof(mi), "%02d", jetzt.minute);
+        if (de) snprintf(datum, sizeof(datum), "%d. %s %d", jetzt.day_of_month, mo_de[jetzt.month - 1], jetzt.year);
+        else snprintf(datum, sizeof(datum), "%s %d, %d", mo_en[jetzt.month - 1], jetzt.day_of_month, jetzt.year);
+        const char *wt = (de ? wt_de : wt_en)[jetzt.day_of_week - 1];
+
+        if (spot_aktiv) {
+          const int top_y = show_logo ? 124 : 18;
+          const int cs = hoch ? 360 : 340;
+          const int cx = hoch ? (BW - cs) / 2 : m;
+          const int cy = hoch ? top_y : (BH - 84 - cs) / 2;
+          bool c_da = !id(cover_ist).empty() && id(cover_bild).get_width() > 0;
+          if (c_da) {
+            static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+            const int iw = id(cover_bild).get_width(), ih = id(cover_bild).get_height();
+            const float sk = std::min((float) cs / iw, (float) cs / ih);
+            const int dw = (int) (iw * sk), dh = (int) (ih * sk);
+            const int ox = cx + (cs - dw) / 2, oy = cy + (cs - dh) / 2;
+            for (int yy = 0; yy < dh; yy++) {
+              const int sy = std::min(ih - 1, (int) (yy / sk));
+              for (int xx = 0; xx < dw; xx++) {
+                Color c = id(cover_bild).get_pixel(std::min(iw - 1, (int) (xx / sk)), sy, COLOR_ON, COLOR_OFF);
+                int g = (c.r * 30 + c.g * 59 + c.b * 11) / 100;
+                it.draw_pixel_at(ox + xx, oy + yy, g < bayer[yy & 3][xx & 3] * 16 + 8 ? S : W);
+              }
+            }
+            it.rectangle(ox - 1, oy - 1, dw + 2, dh + 2, S);
+            it.rectangle(ox - 2, oy - 2, dw + 4, dh + 4, S);
+          } else {
+            rund(cx, cy, cs, cs, 14, S);
+            it.print(cx + cs / 2, cy + cs / 2 - 14, id(i_gross), W, TextAlign::CENTER, "\U000F075A");
+            it.print(cx + cs / 2, cy + cs / 2 + 46, id(f_label), W, TextAlign::CENTER, de ? "Cover lädt..." : "Loading cover...");
+          }
+          std::string zeit = std::string(hh) + ":" + mi;
+          if (hoch) {
+            int ty = cy + cs + 18;
+            auto *tf2 = schrift(sp_title, {id(f_kopf), id(f_mittel), id(f_text_b)}, BW - 2 * m);
+            it.print(BW / 2, ty, tf2, S, TextAlign::TOP_CENTER, passt(sp_title, tf2, BW - 2 * m).c_str());
+            if (!sp_artist.empty()) {
+              auto *af2 = schrift(sp_artist, {id(f_text), id(f_klein)}, BW - 2 * m);
+              it.print(BW / 2, ty + 36, af2, S, TextAlign::TOP_CENTER, passt(sp_artist, af2, BW - 2 * m).c_str());
+            }
+            it.print(BW / 2, ty + 74, id(f_wert), S, TextAlign::TOP_CENTER, zeit.c_str());
+            it.print(BW / 2, ty + 114, id(f_klein), S, TextAlign::TOP_CENTER, datum);
+          } else {
+            const int tx = cx + cs + 24, tw = BW - m - tx;
+            it.print(tx, cy + 4, id(f_timer), S, zeit.c_str());
+            it.print(tx, cy + 144, id(f_text_b), S, passt(datum, id(f_text_b), tw).c_str());
+            auto *tf2 = schrift(sp_title, {id(f_kopf), id(f_mittel), id(f_text_b)}, tw);
+            it.print(tx, cy + 190, tf2, S, passt(sp_title, tf2, tw).c_str());
+            if (!sp_artist.empty()) {
+              auto *af2 = schrift(sp_artist, {id(f_text), id(f_klein)}, tw);
+              it.print(tx, cy + 228, af2, S, passt(sp_artist, af2, tw).c_str());
+            }
+            if (!sp_player.empty()) {
+              it.print(tx, cy + 266, id(f_label), S, passt(sp_player, id(f_label), tw).c_str());
+            }
+          }
+          // Footer bar
+          const int fy = BH - 84;
+          rund(m, fy, BW - 2 * m, 70, 14, S);
+          std::string right = std::string(de ? "Akku " : "Battery ") + bat_s + (de ? " · Tippen = Menü" : " · Tap for Menu");
+          it.print(BW / 2, fy + 35, id(f_text), W, TextAlign::CENTER, right.c_str());
+          return;
+        }
+
+        // ---------- Angeheftete Notiz / To-Do: kompakte Uhr + Karte
+        const std::string pin = id(apps).pref_get("uhr_pin");
+        if (!pin.empty()) {
+          std::vector<std::string> pz;
+          {
+            size_t a = 0;
+            while (true) { size_t e = pin.find('\n', a); pz.push_back(pin.substr(a, e == std::string::npos ? std::string::npos : e - a)); if (e == std::string::npos) break; a = e + 1; }
+          }
+          const std::string zeit = std::string(hh) + ":" + mi;
+          const int top_y = show_logo ? (hoch ? 132 : 112) : 24;
+          const int fy0 = BH - 84;
+          int kx, ky, kw, kh;
+          if (hoch) {
+            it.print(BW / 2, top_y, id(f_text_b), S, TextAlign::TOP_CENTER, wt);
+            it.print(BW / 2, top_y + 22, id(f_timer), S, TextAlign::TOP_CENTER, zeit.c_str());
+            it.print(BW / 2, top_y + 172, id(f_mittel), S, TextAlign::TOP_CENTER, datum);
+            kx = m; ky = top_y + 214; kw = BW - 2 * m; kh = fy0 - 12 - ky;
+          } else {
+            const int lw = BW * 52 / 100;
+            const int ly = top_y + std::max(0, (fy0 - 12 - top_y - 220) / 2);
+            it.print(m + lw / 2, ly, id(f_text_b), S, TextAlign::TOP_CENTER, wt);
+            it.print(m + lw / 2, ly + 22, id(f_timer), S, TextAlign::TOP_CENTER, zeit.c_str());
+            it.print(m + lw / 2, ly + 176, id(f_mittel), S, TextAlign::TOP_CENTER, passt(datum, id(f_mittel), lw).c_str());
+            kx = m + lw + 12; ky = top_y; kw = BW - m - kx; kh = fy0 - 12 - ky;
+          }
+          karte(kx, ky, kw, kh, false);
+          // Titel = erste Zeile
+          const std::string ptitel = pz.empty() ? "" : pz[0];
+          auto *ptf = schrift(ptitel, {id(f_kopf), id(f_mittel), id(f_text_b)}, kw - 32);
+          it.print(kx + 16, ky + 12, ptf, S, passt(ptitel, ptf, kw - 32).c_str());
+          esphome::inkapp::fast_fill(it, kx + 16, ky + 50, kw - 32, 2, S);
+          // Inhalt mit Zeilenumbruch, bis die Karte voll ist
+          const int lh = 27, unten = ky + kh - 10;
+          int py = ky + 60;
+          bool voll = false;
+          for (size_t zi = 1; zi < pz.size() && !voll; zi++) {
+            std::string rest = pz[zi];
+            if (rest.empty()) { py += lh / 2; continue; }
+            while (!rest.empty()) {
+              if (py + lh > unten) { voll = true; break; }
+              // so viele Wörter wie passen
+              std::string zeile;
+              size_t pos = 0;
+              while (pos < rest.size()) {
+                size_t e = rest.find(' ', pos);
+                std::string w = rest.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+                std::string probe = zeile.empty() ? w : zeile + " " + w;
+                if (breite(probe, id(f_text)) > kw - 32) break;
+                zeile = probe;
+                pos = (e == std::string::npos) ? rest.size() : e + 1;
+              }
+              if (zeile.empty()) {   // einzelnes überlanges Wort
+                zeile = passt(rest, id(f_text), kw - 32);
+                if (zeile.size() >= 3 && zeile.compare(zeile.size() - 3, 3, "...") == 0) zeile.resize(zeile.size() - 3);
+                pos = std::min(rest.size(), zeile.size());
+                if (pos == 0) pos = rest.size();
+              }
+              const bool letzte = (py + 2 * lh > unten) && (pos < rest.size() || zi + 1 < pz.size());
+              it.print(kx + 16, py, id(f_text), S, (letzte ? passt(zeile + " ...", id(f_text), kw - 32) : zeile).c_str());
+              py += lh;
+              rest = pos < rest.size() ? rest.substr(pos) : "";
+              if (letzte) { voll = true; break; }
+            }
+          }
+          zone(kx, ky, kw, kh, "app:notizen:pin");
+          // Fußleiste wie gewohnt
+          rund(m, fy0, BW - 2 * m, 70, 14, S);
+          std::string info = id(ha_modus) ? "Home Assistant" : "Standalone";
+          if (timer_laeuft) info = std::string("Timer: ") + to_string((timer_sek + 59) / 60) + " min";
+          else if (pomo_laeuft) info = std::string(pomo_name) + ": " + to_string((pomo_sek + 59) / 60) + " min";
+          std::string right = std::string(de ? "Akku " : "Battery ") + bat_s + (de ? " · Tippen = Menü" : " · Tap for Menu");
+          if (hoch) {
+            it.print(BW / 2, fy0 + 22, id(f_mittel), W, TextAlign::CENTER, info.c_str());
+            it.print(BW / 2, fy0 + 50, id(f_klein), W, TextAlign::CENTER, right.c_str());
+          } else {
+            it.print(m + 20, fy0 + 35, id(f_mittel), W, TextAlign::CENTER_LEFT, info.c_str());
+            it.print(BW - m - 20, fy0 + 35, id(f_text), W, TextAlign::CENTER_RIGHT, right.c_str());
+          }
+          return;
+        }
+
+        const int ustil = id(uhr_stil);
+        if (ustil == 2) {
+          // Analog Clock Design
+          const int top_y = show_logo ? (hoch ? 130 : 112) : 24;
+          const int bot_y = BH - 96;
+          const int cx = BW / 2, cy = (top_y + bot_y) / 2 - 12;
+          const int rad = std::min(BW / 2 - 36, (bot_y - top_y) / 2 - 22);
+          it.circle(cx, cy, rad, S);
+          it.circle(cx, cy, rad - 1, S);
+          it.circle(cx, cy, rad - 2, S);
+          for (int i = 0; i < 12; i++) {
+            float a = i * 3.1415926f / 6.0f;
+            int r1 = (i % 3 == 0) ? (rad - 18) : (rad - 10);
+            int x1 = cx + (int) (sinf(a) * r1), y1 = cy - (int) (cosf(a) * r1);
+            int x2 = cx + (int) (sinf(a) * (rad - 4)), y2 = cy - (int) (cosf(a) * (rad - 4));
+            it.line(x1, y1, x2, y2, S);
+            if (i % 3 == 0) it.line(x1 + 1, y1, x2 + 1, y2, S);
+          }
+          float ha = ((jetzt.hour % 12) + jetzt.minute / 60.0f) * 3.1415926f / 6.0f;
+          float ma = jetzt.minute * 3.1415926f / 30.0f;
+          int hx = cx + (int) (sinf(ha) * (rad * 0.55f)), hy = cy - (int) (cosf(ha) * (rad * 0.55f));
+          int mx = cx + (int) (sinf(ma) * (rad * 0.80f)), my = cy - (int) (cosf(ma) * (rad * 0.80f));
+          for (int d = -2; d <= 2; d++) { it.line(cx + d, cy, hx + d, hy, S); it.line(cx, cy + d, hx, hy + d, S); }
+          for (int d = -1; d <= 1; d++) { it.line(cx + d, cy, mx + d, my, S); it.line(cx, cy + d, mx, my + d, S); }
+          it.filled_circle(cx, cy, 8, S);
+          it.filled_circle(cx, cy, 3, W);
+          it.print(BW / 2, cy + rad + 12, id(f_mittel), S, TextAlign::TOP_CENTER, datum);
+        } else if (ustil == 1) {
+          // Minimal Framed Clock Design
+          const int top_y = show_logo ? (hoch ? 136 : 118) : 34;
+          const int box_h = BH - 98 - top_y;
+          karte(m, top_y, BW - 2 * m, box_h, false);
+          it.print(BW / 2, top_y + 24, id(f_label), S, TextAlign::TOP_CENTER, wt);
+          std::string zeit = std::string(hh) + ":" + mi;
+          it.print(BW / 2, top_y + box_h / 2 - 10, hoch ? id(f_timer) : id(f_uhr), S, TextAlign::CENTER, zeit.c_str());
+          it.print(BW / 2, top_y + box_h - 36, id(f_mittel), S, TextAlign::BOTTOM_CENTER, datum);
+        } else {
+          // Classic v50 Clock Design
+          if (hoch) {
+            const int off = show_logo ? 132 : 40;
+            it.print(BW / 2, off, id(f_text_b), S, TextAlign::TOP_CENTER, wt);
+            it.print(BW / 2, off + 28, id(f_uhr), S, TextAlign::TOP_CENTER, hh);
+            esphome::inkapp::fast_fill(it, BW / 2 - 90, off + 246, 180, 8, S);
+            it.print(BW / 2, off + 260, id(f_uhr), S, TextAlign::TOP_CENTER, mi);
+            it.print(BW / 2, off + 488, id(f_kopf), S, TextAlign::TOP_CENTER, datum);
+          } else {
+            const int off = show_logo ? 116 : 24;
+            it.print(BW / 2, off, id(f_text_b), S, TextAlign::TOP_CENTER, wt);
+            std::string zeit = std::string(hh) + ":" + mi;
+            it.print(BW / 2, off + 18, id(f_uhr), S, TextAlign::TOP_CENTER, zeit.c_str());
+            it.print(BW / 2, off + 232, id(f_kopf), S, TextAlign::TOP_CENTER, datum);
+          }
+        }
+        // Footer bar (2 lines in portrait to prevent any overlap)
+        const int fy = BH - 84;
+        rund(m, fy, BW - 2 * m, 70, 14, S);
+        std::string info = id(ha_modus) ? "Home Assistant" : "Standalone";
+        if (timer_laeuft) info = std::string("Timer: ") + to_string((timer_sek + 59) / 60) + " min";
+        else if (pomo_laeuft) info = std::string(pomo_name) + ": " + to_string((pomo_sek + 59) / 60) + " min";
+        std::string right = std::string(de ? "Akku " : "Battery ") + bat_s + (de ? " · Tippen = Menü" : " · Tap for Menu");
+        if (hoch) {
+          it.print(BW / 2, fy + 22, id(f_mittel), W, TextAlign::CENTER, info.c_str());
+          it.print(BW / 2, fy + 50, id(f_klein), W, TextAlign::CENTER, right.c_str());
+        } else {
+          it.print(m + 20, fy + 35, id(f_mittel), W, TextAlign::CENTER_LEFT, info.c_str());
+          it.print(BW - m - 20, fy + 35, id(f_text), W, TextAlign::CENTER_RIGHT, right.c_str());
+        }
+        return;
+      }
+
+      // ---------- Top Header Bar (auto-fit title so it never overlaps clock/battery/lock) ----------
+      const char *titel = "Inkotope";
+      switch (sn) {
+        case 1: titel = de ? "Menü" : "Menu"; break;
+        case 7: titel = "Spotify"; break;
+        case 11: titel = "Timer"; break;
+        case 14: titel = "Apps"; break;
+        case 15: titel = de ? "Dateien per WLAN" : "Files via Wi-Fi"; break;
+        case 16: titel = de ? "Einstellungen" : "Settings"; break;
+        case 17: titel = de ? "Inkotope OS · Guide" : "Inkotope OS · Guide"; break;
+        case 18: titel = de ? "Bluetooth-Geräte" : "Bluetooth Devices"; break;
+      }
+      const int kopf_h = hoch ? 80 : 64;
+      esphome::inkapp::fast_fill(it, 0, 0, BW, kopf_h, S);
+      it.print(10, kopf_h / 2, id(i_mittel), W, TextAlign::CENTER_LEFT, "\U000F0141");
+      std::string rechts = (jetzt.is_valid() ? jetzt.strftime("%H:%M") : std::string("--:--")) + (de ? " · " : " · ") + bat_s;
+      const int lockw = id(touch_gesperrt) ? 34 : 0;
+      auto *rf = hoch ? id(f_label) : id(f_text_b);
+      const int rb = breite(rechts, rf);
+      it.print(BW - 12 - lockw, kopf_h / 2, rf, W, TextAlign::CENTER_RIGHT, rechts.c_str());
+      if (id(touch_gesperrt)) {
+        it.print(BW - 10, kopf_h / 2, id(i_klein), W, TextAlign::CENTER_RIGHT, "\U000F033E");
+      }
+      const int tbreit = BW - 12 - lockw - rb - 14 - 50;
+      auto *tf = schrift(titel, {id(f_kopf), id(f_mittel), id(f_text_b), id(f_label)}, tbreit);
+      it.print(50, kopf_h / 2, tf, W, TextAlign::CENTER_LEFT, passt(titel, tf, tbreit).c_str());
+      zone(0, 0, BW, kopf_h, sn == 1 ? "seite:0" : "seite:1");
+      const int oben = kopf_h + 12;
+
+      switch (sn) {
+        // ======================= Page 1: v50 Main Menu + Bookshelf =======================
+        case 1: {
+          struct M { const char *icon; std::string name, status; bool inv; std::string tun; };
+          std::vector<M> ms;
+          if (id(ha_modus)) {
+            ms.push_back({"\U000F02DC", "Smart Home", "Home Assistant", false, "app:dashboard:ha"});
+            {
+              std::string m_st = de ? "Musik & Player" : "Media Player";
+              bool m_play = false;
+              if (id(ha_musik).has_state()) {
+                std::string ms2 = id(ha_musik).state;
+                std::vector<std::string> mf;
+                size_t a = 0;
+                while (true) { size_t e = ms2.find('|', a); mf.push_back(ms2.substr(a, e == std::string::npos ? std::string::npos : e - a)); if (e == std::string::npos) break; a = e + 1; }
+                while (mf.size() < 5) mf.push_back("");
+                if (!mf[2].empty()) m_st = mf[2];
+                m_play = (mf[1] == "spielt" || mf[1] == "playing");
+              }
+              ms.push_back({"\U000F075A", "Spotify", m_st, m_play, "seite:7"});
+            }
+          }
+          ms.push_back({"\U000F051B", "Timer", timer_laeuft ? (to_string((timer_sek + 59) / 60) + " min") : (pomo_laeuft ? std::string(pomo_name) : std::string("Pomodoro")), timer_laeuft || pomo_laeuft, "seite:11"});
+          ms.push_back({"\U000F0479", de ? "SD-Karte" : "SD Card", de ? "Bücher & Dateien" : "Books & Files", false, "app:sdkarte"});
+          ms.push_back({"\U000F003B", "Apps", to_string((int) id(apps).apps().size()) + " Apps", false, "seite:14"});
+          ms.push_back({"\U000F039A", de ? "Notizen" : "Notes", de ? "Writedeck & To-Do" : "Writedeck & To-Do", false, "app:notizen"});
+          ms.push_back({"\U000F02E9", de ? "Bilder" : "Gallery", de ? "Bilderrahmen" : "Photo Frame", false, "app:dashboard:gallery"});
+          ms.push_back({"\U000F0493", "Settings", id(ha_modus) ? "HA · " + std::string(de ? "DE" : "EN") : "Solo · " + std::string(de ? "DE" : "EN"), false, "seite:16"});
+
+          const auto &regal = id(apps).shelf();
+          const int sp = hoch ? 3 : 6, zl = (int) ((ms.size() + sp - 1) / sp);
+          const int kb = (BW - 2 * m - (sp - 1) * gap) / sp;
+          // Bücherregal: hochkant zwei Böden, quer einer
+          const int ebenen = hoch ? 2 : 1;
+          const int luft = 8, brett = 12, rahmen_o = 6;
+          int ch = 152;
+          if (hoch) {
+            const int kacheln_h = zl * 92 + (zl - 1) * gap;
+            const int frei = yende - oben - kacheln_h - gap - 24 - rahmen_o;
+            ch = std::max(100, std::min(156, frei / ebenen - luft - brett));   // 156: vier Bücher je Boden
+          }
+          const int cw = (ch * 2) / 3;
+          const int ebene_h = luft + ch + brett;
+          const int regal_h = 24 + rahmen_o + ebenen * ebene_h;
+          // Classic v50 tile proportions: compact cards with crisp 36px MDI icons (i_mittel) and clean spacing
+          const int kh = std::min(hoch ? 96 : 92, (yende - regal_h - gap - oben - (zl - 1) * gap) / zl);
+          for (int i = 0; i < (int) ms.size(); i++) {
+            const int x = m + (i % sp) * (kb + gap), y = oben + (i / sp) * (kh + gap);
+            const auto &mm = ms[i];
+            auto fg = mm.inv ? W : S;
+            karte(x, y, kb, kh, mm.inv);
+            const int icon_y = y + std::max(6, (kh - 78) / 2);
+            it.print(x + kb / 2, icon_y, id(i_mittel), fg, TextAlign::TOP_CENTER, mm.icon);
+            const int ty = icon_y + 40;
+            auto *nf = schrift(mm.name, {id(f_text_b), id(f_label), id(a_13)}, kb - 12);
+            it.print(x + kb / 2, ty, nf, fg, TextAlign::TOP_CENTER, passt(mm.name, nf, kb - 12).c_str());
+            auto *sf = schrift(mm.status, {id(f_klein), id(a_13), id(a_11)}, kb - 12);
+            it.print(x + kb / 2, ty + 21, sf, fg, TextAlign::TOP_CENTER, passt(mm.status, sf, kb - 12).c_str());
+            zone(x, y, kb, kh, mm.tun);
+          }
+          // Fading dot-grid across the full remaining width from where tiles end up to BW - m
+          const int last_row = ((int) ms.size() - 1) / sp;
+          const int last_col = ((int) ms.size() - 1) % sp;
+          const int ry_top = oben + last_row * (kh + gap) + 6;
+          const int ry_bot = oben + (last_row + 1) * (kh + gap) - 6;
+          const int rx_start = m + (last_col + 1) * (kb + gap);
+          const int rx_end = BW - m;
+          const int rw = rx_end - rx_start;
+          const int rh = ry_bot - ry_top;
+          if (rw > 16 && rh > 12) {
+            const int step_px = 18;
+            for (int dy = 0; dy < rh; dy += step_px) {
+              float vy = (float) dy / (float) rh;
+              for (int dx = 0; dx < rw; dx += step_px) {
+                float vx = (float) dx / (float) rw;
+                float fade = (1.0f - vx * 0.85f) * (1.0f - vy * 0.75f);
+                if (fade > 0.56f) {
+                  it.draw_pixel_at(rx_start + dx, ry_top + dy, S);
+                  it.draw_pixel_at(rx_start + dx + 1, ry_top + dy, S);
+                } else if (fade > 0.30f) {
+                  it.draw_pixel_at(rx_start + dx, ry_top + dy, S);
+                }
+              }
+            }
+          }
+
+          const int ry = yende - regal_h;
+          it.print(m, ry, id(f_label), S, de ? "BÜCHERREGAL" : "BOOKSHELF");
+          it.print(BW - m, ry, id(f_label), S, TextAlign::TOP_RIGHT, de ? "alle Bücher ›" : "all books ›");
+          zone(0, ry - 6, BW, 26, "regal");
+          // Korpus: oberes Brett, zwei Seitenwangen, je Ebene ein Boden
+          const int fx = m - 8, fw = BW - 2 * m + 16, wange = 6;
+          const int fy = ry + 24;
+          const int ix = fx + wange + 4, iw = fw - 2 * wange - 8;   // Innenraum für Bücher
+          esphome::inkapp::fast_fill(it, fx, fy, fw, rahmen_o, S);
+          esphome::inkapp::fast_fill(it, fx, fy, wange, rahmen_o + ebenen * ebene_h, S);
+          esphome::inkapp::fast_fill(it, fx + fw - wange, fy, wange, rahmen_o + ebenen * ebene_h, S);
+          const int min_gap = 8;
+          const int pro_ebene = std::max(1, (iw + min_gap) / (cw + min_gap));
+          int buch = 0;
+          for (int e = 0; e < ebenen; e++) {
+            const int ey = fy + rahmen_o + e * ebene_h;
+            const int by = ey + luft;
+            const int boden = by + ch;
+            // Rückwand andeuten: feine senkrechte Linien im Raster
+            for (int lx = ix + 6; lx < ix + iw - 2; lx += 24)
+              for (int ly = ey + 3; ly < boden - 2; ly += 4) it.draw_pixel_at(lx, ly, S);
+            int x = ix;
+            const int n = std::min(pro_ebene, (int) regal.size() - buch);
+            for (int k = 0; k < n; k++, buch++) {
+              const auto &b = regal[buch];
+              esphome::inkapp::fast_fill(it, x - 1, by - 1, cw + 2, ch + 2, W);
+              if (b.cover != nullptr) {
+                id(apps).draw_cover(it, buch, x, by, cw, ch);
+                it.rectangle(x - 1, by - 1, cw + 2, ch + 1, S);
+              } else {
+                karte(x, by, cw, ch, true);
+                it.print(x + cw / 2, by + 22, id(a_13), W, TextAlign::TOP_CENTER, passt(b.title, id(a_13), cw - 12).c_str());
+              }
+              if (b.pct > 0) {   // Lesefortschritt als Leiste unten im Cover
+                esphome::inkapp::fast_fill(it, x + 4, boden - 12, cw - 8, 8, W);
+                it.rectangle(x + 4, boden - 12, cw - 8, 8, S);
+                esphome::inkapp::fast_fill(it, x + 4, boden - 12, (cw - 8) * std::min(100, b.pct) / 100, 8, S);
+              }
+              zone(x - 4, by - 2, cw + 8, ch + 6, "buch:" + to_string(buch));
+              x += cw + min_gap;
+            }
+            // Restplatz: Buchrücken als Deko, ein angelehntes Buch und eine Buchstütze
+            static const int dr_w[] = {18, 13, 22, 15, 20, 12, 17};
+            static const int dr_h[] = {92, 80, 88, 74, 96, 84, 78};
+            int r = (e * 3) % 7;
+            const int ende = ix + iw;
+            if (regal.empty() && e == 0) {
+              it.print(ix + iw / 2, by + ch / 2 - 30, id(f_text), S, TextAlign::CENTER, passt(de ? "EPUBs auf die SD-Karte kopieren" : "Copy EPUBs to the SD card", id(f_text), iw - 16).c_str());
+              it.print(ix + iw / 2, by + ch / 2, id(f_label), S, TextAlign::CENTER, de ? "und hier tippen" : "and tap here");
+              zone(ix, by, iw, ch, "regal");
+              x = ix + iw / 2 + 60;
+            }
+            if (x < ende - 30) {
+              int sx = std::max(x, ende - 4 * 20 - 40);
+              for (int j = 0; j < 4 && sx + dr_w[r] < ende - 26; j++, r = (r + 1) % 7) {
+                const int h = ch * dr_h[r] / 100, w = dr_w[r];
+                it.rectangle(sx, boden - h, w, h, S);
+                esphome::inkapp::fast_fill(it, sx + 2, boden - h + 10, w - 4, 3, S);
+                esphome::inkapp::fast_fill(it, sx + 2, boden - 16, w - 4, 2, S);
+                if (j % 2 == 1) esphome::inkapp::fast_fill(it, sx + 2, boden - h + 2, w - 4, h - 4, S);
+                sx += w + 2;
+              }
+              // Buchstütze (L-Winkel)
+              const int st = ende - 14;
+              esphome::inkapp::fast_fill(it, st, boden - ch / 2, 4, ch / 2, S);
+              esphome::inkapp::fast_fill(it, st - 8, boden - 4, 18, 4, S);
+            }
+            // Boden mit Kante und Maserung
+            esphome::inkapp::fast_fill(it, fx, boden, fw, brett, S);
+            esphome::inkapp::fast_fill(it, fx + wange, boden + 3, fw - 2 * wange, 1, W);
+            for (int gx = fx + 20; gx < fx + fw - 30; gx += 57)
+              esphome::inkapp::fast_fill(it, gx, boden + 7, 22, 1, W);
+          }
+          break;
+        }
+        // ======================= Page 7: Native v50 Spotify (PSRAM Cover, zero SD access) =======================
+        case 7: {
+          std::vector<std::string> f;
+          {
+            std::string ms2 = id(ha_musik).has_state() ? id(ha_musik).state : "";
+            size_t a = 0;
+            while (true) { size_t e = ms2.find('|', a); f.push_back(ms2.substr(a, e == std::string::npos ? std::string::npos : e - a)); if (e == std::string::npos) break; a = e + 1; }
+            while (f.size() < 5) f.push_back("");
+          }
+          const int cs = hoch ? 390 : 376;
+          const int cx = hoch ? (BW - cs) / 2 : m, cy = hoch ? oben : oben + 4;
+          bool cover_da = !id(cover_ist).empty() && id(cover_bild).get_width() > 0;
+          if (cover_da) {
+            static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+            const int iw = id(cover_bild).get_width(), ih = id(cover_bild).get_height();
+            const float sk = std::min((float) cs / iw, (float) cs / ih);
+            const int dw = (int) (iw * sk), dh = (int) (ih * sk);
+            const int ox = cx + (cs - dw) / 2, oy = cy + (cs - dh) / 2;
+            for (int yy = 0; yy < dh; yy++) {
+              const int sy = std::min(ih - 1, (int) (yy / sk));
+              for (int xx = 0; xx < dw; xx++) {
+                Color c = id(cover_bild).get_pixel(std::min(iw - 1, (int) (xx / sk)), sy, COLOR_ON, COLOR_OFF);
+                int gv = (c.r * 30 + c.g * 59 + c.b * 11) / 100;
+                it.draw_pixel_at(ox + xx, oy + yy, gv < bayer[yy & 3][xx & 3] * 16 + 8 ? S : W);
+              }
+            }
+            it.rectangle(ox - 1, oy - 1, dw + 2, dh + 2, S);
+            it.rectangle(ox - 2, oy - 2, dw + 4, dh + 4, S);
+          } else {
+            rund(cx, cy, cs, cs, 14, S);
+            it.print(cx + cs / 2, cy + cs / 2 - 20, id(i_gross), W, TextAlign::CENTER, "\U000F075A");
+            const char *hinweis = id(cover_fehler) ? (de ? "Cover nicht geladen" : "Cover failed") : (f[2].empty() ? (de ? "Kein Cover" : "No cover") : (de ? "Cover lädt..." : "Loading cover..."));
+            it.print(cx + cs / 2, cy + cs / 2 + 54, id(f_text_b), W, TextAlign::CENTER, hinweis);
+          }
+          const int lx = hoch ? m : cx + cs + 18, lw = BW - m - lx;
+          const int lh = 56, ly = BH - 8 - lh;
+          zone(cx, cy, cs, cs, "musik:play_pause");
+          zone(lx, oben, lw, ly - oben - 6, "musik:player");
+
+          int ty = hoch ? cy + cs + 12 : oben + 4;
+          std::string pl = f[0].empty() ? "Spotify" : f[0];
+          std::string st = f[1].empty() ? (de ? "bereit" : "ready") : f[1];
+          auto *pf = schrift(pl, {id(f_text_b), id(f_label)}, lw);
+          it.print(lx, ty, pf, S, passt(pl, pf, lw).c_str());
+          ty += 22;
+          it.print(lx, ty, id(f_label), S, passt(st + (de ? " · tippen = Lautsprecher" : " · tap = switch speaker"), id(f_label), lw).c_str());
+          ty += 28;
+
+          std::string titel_m = f[2].empty() ? (de ? "Gerade läuft nichts" : "Nothing playing") : f[2];
+          auto *tf2 = schrift(titel_m, {id(f_wert), id(f_kopf), id(f_mittel), id(f_text_b)}, lw);
+          it.print(lx, ty, tf2, S, passt(titel_m, tf2, lw).c_str());
+          ty += tf2->get_height() + 8;
+          if (!f[3].empty()) {
+            auto *af2 = schrift(f[3], {id(f_text), id(f_klein)}, lw);
+            it.print(lx, ty, af2, S, passt(f[3], af2, lw).c_str());
+          }
+
+          // Volume bar
+          const int vol_y = ly - 34;
+          int vol = atoi(f[4].c_str());
+          it.print(lx, vol_y, id(i_klein), S, vol == 0 ? "\U000F075E" : "\U000F075D");
+          std::string vt = f[4].empty() ? std::string("-") : f[4] + " %";
+          it.print(lx + 30, vol_y + 4, id(f_label), S, vt.c_str());
+          const int bx = lx + 82, bw2 = lx + lw - bx;
+          if (bw2 > 40) {
+            rund(bx, vol_y + 2, bw2, 18, 9, S);
+            rund(bx + 2, vol_y + 4, bw2 - 4, 14, 7, W);
+            int fuell = ((bw2 - 4) * std::max(0, std::min(100, vol))) / 100;
+            if (fuell >= 14) rund(bx + 2, vol_y + 4, fuell, 14, 7, S);
+          }
+
+          // 5 MDI control buttons
+          const char *kn[] = {"\U000F04AE", "\U000F040E", "\U000F04AD", "\U000F075E", "\U000F075D"};
+          const char *mb[] = {"zurueck", "play_pause", "weiter", "leiser", "lauter"};
+          const int bw = (lw - 4 * 8) / 5;
+          for (int i = 0; i < 5; i++) {
+            int x = lx + i * (bw + 8);
+            karte(x, ly, bw, lh, i == 1);
+            zone(x, ly, bw, lh, std::string("musik:") + mb[i]);
+            it.print(x + bw / 2, ly + lh / 2, id(i_mittel), i == 1 ? W : S, TextAlign::CENTER, kn[i]);
+          }
+          break;
+        }
+        // ======================= Page 11: Timer / Pomodoro / Alarm =======================
+        case 11: {
+          const int th = 46, tw3 = (BW - 2 * m - 2 * gap) / 3;
+          const int tmod = id(timer_fertig) ? 0 : id(timer_modus);
+          knopf_text(m, oben, tw3, th, "Timer", tmod == 0);
+          zone(m, oben, tw3, th, "tmodus:0");
+          knopf_text(m + tw3 + gap, oben, tw3, th, "Pomodoro", tmod == 1);
+          zone(m + tw3 + gap, oben, tw3, th, "tmodus:1");
+          knopf_text(m + 2 * (tw3 + gap), oben, tw3, th, de ? "Wecker" : "Alarm", tmod == 2);
+          zone(m + 2 * (tw3 + gap), oben, tw3, th, "tmodus:2");
+
+          const int y0 = oben + th + gap, bh = hoch ? 66 : 56, r1 = yende - 2 * bh - gap, ah = r1 - gap - y0;
+          const int r2 = r1 + bh + gap, bw2 = (BW - 2 * m - gap) / 2;
+
+          if (tmod == 2) {
+            char wbuf[12];
+            snprintf(wbuf, sizeof(wbuf), "%02d:%02d", id(wecker_hh), id(wecker_mm));
+            const bool inv = id(wecker_aktiv) || id(wecker_an);
+            if (id(wecker_aktiv)) rund(m, y0, BW - 2 * m, ah, 16, S);
+            else karte(m, y0, BW - 2 * m, ah, false);
+            auto fg = id(wecker_aktiv) ? W : S;
+            int zy = y0 + (ah - 170) / 2;
+            it.print(BW / 2, zy, id(f_timer), fg, TextAlign::TOP_CENTER, wbuf);
+            std::string wsub = id(wecker_aktiv)
+              ? (de ? "Wecker aktiv! OK drücken" : "Alarm ringing! Press OK")
+              : (id(wecker_an) ? (de ? "Wecker eingeschaltet" : "Alarm enabled") : (de ? "Wecker ausgeschaltet" : "Alarm off"));
+            it.print(BW / 2, zy + 144, id(f_mittel), fg, TextAlign::TOP_CENTER, wsub.c_str());
+
+            const char *wl[] = {"-1 h", "+1 h", "-5 m", "+5 m"};
+            const char *wc[] = {"wstd:-1", "wstd:1", "wmin:-5", "wmin:5"};
+            const int bw = (BW - 2 * m - 3 * gap) / 4;
+            for (int i = 0; i < 4; i++) {
+              knopf_text(m + i * (bw + gap), r1, bw, bh, wl[i], false);
+              zone(m + i * (bw + gap), r1, bw, bh, wc[i]);
+            }
+            knopf_text(m, r2, BW - 2 * m, bh, id(wecker_an) ? (de ? "Wecker aus" : "Turn Off") : (de ? "Wecker an" : "Turn On"), inv);
+            zone(m, r2, BW - 2 * m, bh, "wecker:toggle");
+          } else {
+            const bool pomo = tmod == 1;
+            char mm_[16], ss_[16];
+            std::string gross, unter;
+            if (pomo) {
+              snprintf(mm_, sizeof(mm_), "%02d", pomo_sek / 60);
+              snprintf(ss_, sizeof(ss_), "%02d", pomo_sek % 60);
+              gross = pomo_laeuft ? to_string((pomo_sek + 59) / 60) : std::string(mm_) + ":" + ss_;
+              unter = std::string(pomo_name) + (de ? " · Runde " : " · Round ") + to_string(id(pomo_runde)) + "/4";
+            } else if (id(timer_fertig)) { gross = "00:00"; unter = de ? "Zeit ist um! OK drücken" : "Time is up! Press OK"; }
+            else if (timer_laeuft) { gross = to_string((timer_sek + 59) / 60); unter = de ? "Minuten übrig" : "minutes left"; }
+            else {
+              snprintf(mm_, sizeof(mm_), "%02d", timer_sek / 60);
+              snprintf(ss_, sizeof(ss_), "%02d", timer_sek % 60);
+              gross = std::string(mm_) + ":" + ss_;
+              unter = de ? "Start drücken" : "Press Start";
+            }
+            const bool inv = id(timer_fertig) || (pomo && id(pomo_phase) != 0);
+            if (inv) rund(m, y0, BW - 2 * m, ah, 16, S);
+            auto fg = inv ? W : S;
+            int zy = y0 + (ah - 170) / 2;
+            it.print(BW / 2, zy, id(f_timer), fg, TextAlign::TOP_CENTER, gross.c_str());
+            it.print(BW / 2, zy + 144, id(f_mittel), fg, TextAlign::TOP_CENTER, unter.c_str());
+            if (pomo) {
+              knopf_text(m, r1, bw2, bh, de ? "Überspringen" : "Skip", false); zone(m, r1, bw2, bh, "pomo:skip");
+              knopf_text(m + bw2 + gap, r1, bw2, bh, "Reset", false); zone(m + bw2 + gap, r1, bw2, bh, "pomo:reset");
+              knopf_text(m, r2, BW - 2 * m, bh, pomo_laeuft ? "Pause" : "Start", true); zone(m, r2, BW - 2 * m, bh, "pomo:start");
+            } else {
+              const char *pl[] = {"-1 m", "+1 m", "+5 m", "+10 m"};
+              const int pv[] = {-60, 60, 300, 600};
+              const int bw = (BW - 2 * m - 3 * gap) / 4;
+              for (int i = 0; i < 4; i++) {
+                knopf_text(m + i * (bw + gap), r1, bw, bh, pl[i], false);
+                zone(m + i * (bw + gap), r1, bw, bh, "timer:" + to_string(pv[i]));
+              }
+              knopf_text(m, r2, bw2, bh, timer_laeuft ? "Pause" : "Start", true); zone(m, r2, bw2, bh, "timer:start");
+              knopf_text(m + bw2 + gap, r2, bw2, bh, "Reset", false); zone(m + bw2 + gap, r2, bw2, bh, "timer:reset");
+            }
+          }
+          break;
+        }
+        // ======================= Page 14: Apps (all 7 on page 1 + paging when >7 apps exist) =======================
+        case 14: {
+          const auto &as = id(apps).apps();
+          const int total_apps = (int) as.size();
+          const int nav_h = 30;
+          const int y_top = kopf_h + 6;
+          const int y_bot = yende - nav_h - 6;
+          const int avail_h = std::max(44, y_bot - y_top);
+          const int min_step = 42;
+          const int page_cap = std::max(7, avail_h / min_step);
+          const int max_page = std::max(0, (total_apps - 1) / page_cap);
+          if (id(app_seite) > max_page) id(app_seite) = 0;
+          if (id(app_seite) < 0) id(app_seite) = max_page;
+          const int start_idx = id(app_seite) * page_cap;
+          const int end_idx = std::min(total_apps, start_idx + page_cap);
+          const int n_vis = std::max(1, end_idx - start_idx);
+          const int step_y = avail_h / n_vis;
+          const int zh = std::max(28, step_y - 5);
+          int y = y_top;
+          for (int idx = start_idx; idx < end_idx; idx++) {
+            const auto &a = as[idx];
+            karte(m, y, BW - 2 * m, zh, false);
+            const char *ic = a.id == "10000" ? "\U000F076E" : a.id == "rechner" ? "\U000F00EC" : a.id == "wlan" ? "\U000F05A9" : a.id == "notizen" ? "\U000F039A" : (a.id == "sdkarte" ? "\U000F0479" : "\U000F0297");
+            it.print(m + 10, y + zh / 2, id(i_klein), S, TextAlign::CENTER_LEFT, ic);
+            it.print(m + 40, y + zh / 2, id(f_text_b), S, TextAlign::CENTER_LEFT, a.name.c_str());
+            const int desc_x = m + (hoch ? 150 : 185);
+            const int desc_w = BW - m - desc_x - 8;
+            if (desc_w > 40) {
+              it.print(desc_x, y + zh / 2, id(f_klein), S, TextAlign::CENTER_LEFT, passt(a.desc, id(f_klein), desc_w).c_str());
+            }
+            zone(m, y, BW - 2 * m, zh, "app:" + a.id);
+            y += step_y;
+          }
+          const int ny = yende - nav_h;
+          std::string pinfo = (de ? "Seite " : "Page ") + to_string(id(app_seite) + 1) + "/" + to_string(max_page + 1) + "  (" + to_string(total_apps) + " Apps)";
+          it.print(m, ny + nav_h / 2, id(f_label), S, TextAlign::CENTER_LEFT, pinfo.c_str());
+          if (max_page > 0) {
+            const int bw_p = 94;
+            knopf_text(BW - m - bw_p, ny, bw_p, nav_h, de ? "Weiter ›" : "Next ›", false);
+            zone(BW - m - bw_p, ny, bw_p, nav_h, "appseite:1");
+          }
+          break;
+        }
+        // ======================= Page 15: Files via Wi-Fi (centered QR code) =======================
+        case 15: {
+          const std::string ip = id(apps).local_ip();
+          if (ip.empty()) {
+            it.print(BW / 2, oben + 80, id(f_kopf), S, TextAlign::TOP_CENTER, de ? "Kein WLAN" : "No Wi-Fi");
+            break;
+          }
+          const std::string url = "http://inkotope.local/dateien";
+          id(qr_dateien).set_value(url);
+          const int qs = hoch ? 9 : 7;
+          // Accurate QR module count (ECC LOW: <=32 chars = 25 modules, <=53 = 29, else 33)
+          const int qn = url.size() <= 32 ? 25 : (url.size() <= 53 ? 29 : 33);
+          const int qmod = qn + 4;
+          const int qbox = qmod * qs;
+          int qx, qy, tx, ty, tw;
+          if (hoch) {
+            qx = (BW - qbox) / 2;
+            qy = oben + 16;
+            tx = m; ty = qy + qbox + 28; tw = BW - 2 * m;
+          } else {
+            qx = m + 8;
+            qy = oben + (yende - oben - qbox) / 2;
+            tx = qx + qbox + 32; ty = oben + 24; tw = BW - tx - m;
+          }
+          rund(qx - 8, qy - 8, qbox + 16, qbox + 16, 14, S);
+          rund(qx - 5, qy - 5, qbox + 10, qbox + 10, 12, W);
+          it.qr_code(qx + qs * 2, qy + qs * 2, id(qr_dateien), S, qs);
+          it.print(tx, ty, id(f_kopf), S, de ? "Dateimanager & OTA" : "File Manager & OTA");
+          auto *uf = schrift(url, {id(f_mittel), id(f_text_b), id(f_label)}, tw);
+          it.print(tx, ty + 44, uf, S, passt(url, uf, tw).c_str());
+          it.print(tx, ty + 82, id(f_text), S, ("IP: http://" + ip + "/dateien").c_str());
+          it.print(tx, ty + 116, id(f_klein), S, ("Web UI: http://" + ip + "/").c_str());
+          break;
+        }
+        // ======================= Page 16: Settings (Tab 0: General | Tab 1: Clock & Night) =======================
+        case 16: {
+          const int bw = (BW - 2 * m - gap) / 2;
+          const int bw3 = (BW - 2 * m - 2 * gap) / 3;
+          const int bw4 = (BW - 2 * m - 3 * gap) / 4;
+          const int th = hoch ? 44 : 36;
+          knopf_text(m, oben, bw, th, de ? "Allgemein" : "General", id(settings_tab) == 0);
+          zone(m, oben, bw, th, "stab:0");
+          knopf_text(m + bw + gap, oben, bw, th, de ? "Uhr & Nacht" : "Clock & Night", id(settings_tab) == 1);
+          zone(m + bw + gap, oben, bw, th, "stab:1");
+
+          int y = oben + th + (hoch ? 12 : 8);
+          const int avail_s = yende - y;
+          const int lbl_h = 18;
+          const int step5 = avail_s / 5;
+          const int bh5 = std::max(30, step5 - lbl_h - 6);
+
+          if (id(settings_tab) == 0) {
+            // 5 clean rows -> guaranteed to fit in both portrait (800px) and landscape (480px)
+            it.print(m, y, id(f_label), S, de ? "SPRACHE / LANGUAGE" : "LANGUAGE / SPRACHE");
+            knopf_text(m, y + lbl_h, bw, bh5, "English", !de); zone(m, y + lbl_h, bw, bh5, "lang:en");
+            knopf_text(m + bw + gap, y + lbl_h, bw, bh5, "Deutsch", de); zone(m + bw + gap, y + lbl_h, bw, bh5, "lang:de");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "MODUS (ON-THE-FLY)" : "MODE (ON-THE-FLY)");
+            knopf_text(m, y + lbl_h, bw, bh5, "Standalone", !id(ha_modus)); zone(m, y + lbl_h, bw, bh5, "modus:solo");
+            knopf_text(m + bw + gap, y + lbl_h, bw, bh5, "Home Assistant", id(ha_modus)); zone(m + bw + gap, y + lbl_h, bw, bh5, "modus:ha");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "STARTSEITEN-LOGO" : "HOME SCREEN LOGO");
+            knopf_text(m, y + lbl_h, bw, bh5, de ? "Anzeigen" : "Show Logo", id(logo_anzeigen)); zone(m, y + lbl_h, bw, bh5, "logo:1");
+            knopf_text(m + bw + gap, y + lbl_h, bw, bh5, de ? "Ausblenden" : "Hide Logo", !id(logo_anzeigen)); zone(m + bw + gap, y + lbl_h, bw, bh5, "logo:0");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, "BLUETOOTH (KEYBOARD / HID)");
+            knopf_text(m, y + lbl_h, bw3, bh5, de ? "BT An" : "BT On", id(bt_an)); zone(m, y + lbl_h, bw3, bh5, "bt:1");
+            knopf_text(m + bw3 + gap, y + lbl_h, bw3, bh5, de ? "BT Aus" : "BT Off", !id(bt_an)); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "bt:0");
+            knopf_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, de ? "Geräte ›" : "Devices ›", false); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "seite:18");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "SYSTEM & HILFE" : "SYSTEM & HELP");
+            knopf_text(m, y + lbl_h, bw4, bh5, de ? "WLAN" : "Wi-Fi", false); zone(m, y + lbl_h, bw4, bh5, "app:wlan");
+            knopf_text(m + bw4 + gap, y + lbl_h, bw4, bh5, de ? "Dateien" : "Files", false); zone(m + bw4 + gap, y + lbl_h, bw4, bh5, "seite:15");
+            knopf_text(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "Tutorial", false); zone(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "seite:17");
+            knopf_text(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "Setup", false); zone(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "app:dashboard:setup");
+          } else {
+            it.print(m, y, id(f_label), S, de ? "UHR-DESIGN" : "CLOCK DESIGN");
+            knopf_text(m, y + lbl_h, bw3, bh5, de ? "Klassisch" : "Classic", id(uhr_stil) == 0); zone(m, y + lbl_h, bw3, bh5, "uhrstil:0");
+            knopf_text(m + bw3 + gap, y + lbl_h, bw3, bh5, "Minimal", id(uhr_stil) == 1); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "uhrstil:1");
+            knopf_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "Analog", id(uhr_stil) == 2); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "uhrstil:2");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "SPOTIFY-COVER STATT UHR" : "SPOTIFY COVER ON CLOCK");
+            knopf_text(m, y + lbl_h, bw, bh5, de ? "Aktiv" : "Enabled", id(spotify_uhr)); zone(m, y + lbl_h, bw, bh5, "spotuhr:1");
+            knopf_text(m + bw + gap, y + lbl_h, bw, bh5, de ? "Aus" : "Off", !id(spotify_uhr)); zone(m + bw + gap, y + lbl_h, bw, bh5, "spotuhr:0");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "NACHTMODUS & ZEITRAUM" : "NIGHT MODE & SCHEDULE");
+            knopf_text(m, y + lbl_h, bw4, bh5, id(nacht_an) ? (de ? "An" : "On") : (de ? "Aus" : "Off"), id(nacht_an));
+            zone(m, y + lbl_h, bw4, bh5, id(nacht_an) ? "nacht:0" : "nacht:1");
+            knopf_text(m + bw4 + gap, y + lbl_h, bw4, bh5, "22-06", id(nacht_von) == 22 && id(nacht_bis) == 6);
+            zone(m + bw4 + gap, y + lbl_h, bw4, bh5, "nzeit:22:6");
+            knopf_text(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "23-06", id(nacht_von) == 23 && id(nacht_bis) == 6);
+            zone(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "nzeit:23:6");
+            knopf_text(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "00-07", id(nacht_von) == 0 && id(nacht_bis) == 7);
+            zone(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "nzeit:0:7");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "NACHT-ANZEIGE" : "NIGHT DISPLAY");
+            knopf_text(m, y + lbl_h, bw3, bh5, "Logo", id(nacht_stil) == 0); zone(m, y + lbl_h, bw3, bh5, "nstil:0");
+            knopf_text(m + bw3 + gap, y + lbl_h, bw3, bh5, de ? "Uhr" : "Clock", id(nacht_stil) == 1); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "nstil:1");
+            knopf_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, de ? "Schlaf" : "Sleep", id(nacht_stil) == 2); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "nstil:2");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "GHOSTING-SCHUTZ (FULL REFRESH)" : "GHOSTING GUARD (FULL REFRESH)");
+            knopf_text(m, y + lbl_h, bw3, bh5, de ? "Auto (12)" : "Auto (12)", id(ghost_schutz)); zone(m, y + lbl_h, bw3, bh5, "ghost:1");
+            knopf_text(m + bw3 + gap, y + lbl_h, bw3, bh5, de ? "Nur Teil" : "Partial", !id(ghost_schutz)); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "ghost:0");
+            knopf_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, de ? "Reinigen" : "Clean Now", false); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "ghost:now");
+          }
+          break;
+        }
+        // ======================= Page 17: OS Tutorial / Guide (DE / EN) =======================
+        case 17: {
+          const int p = id(tut_seite) % 5;
+          const int card_h = yende - oben - 54;
+          karte(m, oben, BW - 2 * m, card_h, false);
+
+          // Word-wrap helper for crisp multi-line text without truncation
+          auto druck_wrap = [&](int x, int y_start, int max_w, esphome::font::Font *f, const std::string &text, int line_h) -> int {
+            std::string cur;
+            size_t pos = 0;
+            int cy = y_start;
+            while (pos < text.size()) {
+              size_t sp = text.find(' ', pos);
+              std::string word = (sp == std::string::npos) ? text.substr(pos) : text.substr(pos, sp - pos);
+              std::string cand = cur.empty() ? word : (cur + " " + word);
+              if (!cur.empty() && breite(cand, f) > max_w) {
+                it.print(x, cy, f, S, cur.c_str());
+                cy += line_h;
+                cur = word;
+              } else {
+                cur = cand;
+              }
+              if (sp == std::string::npos) break;
+              pos = sp + 1;
+            }
+            if (!cur.empty()) {
+              it.print(x, cy, f, S, cur.c_str());
+              cy += line_h;
+            }
+            return cy;
+          };
+
+          const int text_x = m + 18;
+          const int text_w = BW - 2 * m - 36;
+          int ty = oben + 18;
+
+          // Place small logo + atomlabor.de cleanly at the bottom-right INSIDE the card, out of the text's way
+          const int mini_w = 132, mini_h = 33;
+          const int lbx = BW - m - mini_w - 16;
+          const int lby = oben + card_h - mini_h - 24;
+          const int iw = id(inkotope_logo_small).get_width(), ih = id(inkotope_logo_small).get_height();
+          if (iw > 0 && ih > 0) {
+            const float sk = std::min((float) mini_w / iw, (float) mini_h / ih);
+            const int dw = std::max(1, (int) (iw * sk)), dh = std::max(1, (int) (ih * sk));
+            for (int yy = 0; yy < dh; yy++) {
+              const int sy = std::min(ih - 1, (int) (yy / sk));
+              for (int xx = 0; xx < dw; xx++) {
+                const int sx = std::min(iw - 1, (int) (xx / sk));
+                Color c = id(inkotope_logo_small).get_pixel(sx, sy, COLOR_ON, COLOR_OFF);
+                if (c.r < 128 || c.g < 128 || c.b < 128) {
+                  it.draw_pixel_at(lbx + xx, lby + yy, S);
+                }
+              }
+            }
+          }
+          it.print(BW - m - 16, lby + mini_h + 2, id(a_11), S, TextAlign::TOP_RIGHT, "atomlabor.de");
+
+          const int lh = 26;
+          const int pg = 10;
+          if (p == 0) {
+            ty = druck_wrap(text_x, ty, text_w, id(f_kopf), de ? "1. Gesten & Navigation" : "1. Gestures & Navigation", 34) + 10;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Swipe unten -> oben: Zurück ins Menü" : "• Swipe bottom -> up: Back to Menu", lh) + pg;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Swipe oben -> unten: Quick Bar öffnen" : "• Swipe top -> down: Open Quick Bar", lh) + pg;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Swipe links / rechts: Seiten blättern" : "• Swipe left / right: Cycle pages", lh) + pg;
+            druck_wrap(text_x, ty, text_w, id(f_text), de ? "• OK-Taste: Touch-Sperre (in Apps: lang = Zurück)" : "• OK button: Touch lock (in apps: long = Back)", lh);
+          } else if (p == 1) {
+            ty = druck_wrap(text_x, ty, text_w, id(f_kopf), de ? "2. Writedeck, To-Do & BT" : "2. Writedeck, To-Do & BT", 34) + 10;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Notizen im Menü öffnet Writedeck & To-Do" : "• Notes in Menu opens Writedeck & To-Do", lh) + pg;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Einträge antippen zum Abhaken [X]" : "• Tap items to check off [X]", lh) + pg;
+            druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Bluetooth & Geräte-Auswahl findest du in Settings" : "• Toggle Bluetooth & select devices in Settings", lh);
+          } else if (p == 2) {
+            ty = druck_wrap(text_x, ty, text_w, id(f_kopf), de ? "3. Dateien, HA & E-Ink" : "3. Files, HA & E-Ink", 34) + 10;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Browser-Upload: http://inkotope.local/dateien" : "• Browser upload: http://inkotope.local/dateien", lh) + pg;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Standalone <-> Home Assistant jederzeit umschaltbar" : "• Switch Standalone <-> Home Assistant anytime", lh) + pg;
+            druck_wrap(text_x, ty, text_w, id(f_label), "INKOTOPE OS · atomlabor.de", 22);
+          } else if (p == 3) {
+            ty = druck_wrap(text_x, ty, text_w, id(f_kopf), de ? "4. Desktop (dashboard.json) & KI" : "4. Desktop (dashboard.json) & AI", 34) + 8;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• 1. Lade /dashboard.json per Browser (inkotope.local/dateien) als Vorlage." : "• 1. Grab /dashboard.json via browser (inkotope.local/dateien) as template.", lh) + 6;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• 2. Sag einer KI (z.B. Gemini/Claude): 'Passe diese dashboard.json für meine Räume, Sensoren & Widgets an.'" : "• 2. Tell an AI (e.g. Gemini/Claude): 'Adapt this dashboard.json for my rooms, sensors & widgets.'", lh) + 6;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• 3. Lade die neue JSON wieder auf die SD-Karte – sofort aktiv, kein Code nötig!" : "• 3. Upload the updated JSON back to SD card – instant update, no coding needed!", lh);
+          } else {
+            ty = druck_wrap(text_x, ty, text_w, id(f_kopf), de ? "5. Open-Source-Lizenzen" : "5. Open Source Licenses", 34) + 10;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Lizenzen: MIT License & Apache-2.0" : "• Licenses: MIT License & Apache-2.0", lh) + pg;
+            ty = druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Basis: ESPHome, Lua & Open-Source-Libs" : "• Built on: ESPHome, Lua & OSS libs", lh) + pg;
+            druck_wrap(text_x, ty, text_w, id(f_text), de ? "• Projekt & Infos: https://atomlabor.de" : "• Project & info: https://atomlabor.de", lh);
+          }
+          const int by_t = yende - 44;
+          it.print(m, by_t + 12, id(f_label), S, ((de ? "Kapitel " : "Section ") + to_string(p + 1) + "/5").c_str());
+          knopf_text(BW - m - 130, by_t, 130, 44, de ? "Weiter ›" : "Next ›", false);
+          zone(BW - m - 130, by_t, 130, 44, "tutseite:1");
+          break;
+        }
+        // ======================= Page 18: Bluetooth Devices (Scan & Connect) =======================
+        case 18: {
+          const int bw3 = (BW - 2 * m - 2 * gap) / 3;
+          const int th = 42;
+          knopf_text(m, oben, bw3, th, id(bt_an) ? (de ? "BT: An" : "BT: On") : (de ? "BT: Aus" : "BT: Off"), id(bt_an));
+          zone(m, oben, bw3, th, id(bt_an) ? "bt:0" : "bt:1");
+          knopf_text(m + bw3 + gap, oben, bw3, th, id(ble_scanning) ? (de ? "Suche..." : "Scanning...") : (de ? "Suchen" : "Scan"), id(ble_scanning));
+          zone(m + bw3 + gap, oben, bw3, th, "btscan:1");
+          knopf_text(m + 2 * (bw3 + gap), oben, bw3, th, de ? "‹ Settings" : "‹ Settings", false);
+          zone(m + 2 * (bw3 + gap), oben, bw3, th, "seite:16");
+
+          int y = oben + th + 8;
+          const int lbh = 34;
+          const int lbw = (BW - 2 * m - gap) / 2;
+          knopf_text(m, y, lbw, lbh, "QWERTZ", id(ble_layout) == 0);
+          zone(m, y, lbw, lbh, "btlayout:0");
+          knopf_text(m + lbw + gap, y, lbw, lbh, "QWERTY", id(ble_layout) == 1);
+          zone(m + lbw + gap, y, lbw, lbh, "btlayout:1");
+          y += lbh + 8;
+          std::string st_line = (de ? "Status: " : "Status: ") + id(bt_status);
+          it.print(m, y, id(f_label), S, passt(st_line, id(f_label), BW - 2 * m).c_str());
+          y += 22;
+
+          const int n_dev = (int) id(ble_dev_names).size();
+          if (n_dev == 0) {
+            karte(m, y, BW - 2 * m, yende - y - 6, false);
+            std::string hint = !id(bt_an)
+              ? (de ? "Bluetooth ist aus. Tippe oben auf 'BT: Aus' oder 'Suchen'." : "Bluetooth is off. Tap 'BT: Off' or 'Scan' above.")
+              : (id(ble_scanning) ? (de ? "Suche nach BLE-Tastaturen & Geräten..." : "Scanning for BLE keyboards & devices...")
+                                  : (de ? "Keine Geräte gefunden. Tippe auf 'Suchen'." : "No devices found. Tap 'Scan'."));
+            it.print(BW / 2, y + (yende - y) / 2, id(f_text), S, TextAlign::CENTER, passt(hint, id(f_text), BW - 2 * m - 24).c_str());
+          } else {
+            const int max_vis = hoch ? 8 : 5;
+            const int vis = std::min(n_dev, max_vis);
+            const int step_d = std::max(40, (yende - y - 4) / vis);
+            const int dh = std::max(32, step_d - 6);
+            for (int i = 0; i < vis; i++) {
+              karte(m, y, BW - 2 * m, dh, false);
+              it.print(m + 14, y + dh / 2, id(f_text_b), S, TextAlign::CENTER_LEFT, passt(id(ble_dev_names)[i], id(f_text_b), BW - 2 * m - 170).c_str());
+              it.print(BW - m - 14, y + dh / 2, id(a_13), S, TextAlign::CENTER_RIGHT, id(ble_dev_bdas)[i].c_str());
+              zone(m, y, BW - 2 * m, dh, "btconn:" + to_string(i));
+              y += step_d;
+            }
+          }
+          break;
+        }
+      }

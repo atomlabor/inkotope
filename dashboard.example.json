@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "refresh_sec": 30,
+  "pages": [
+    {
+      "id": "home",
+      "title": "Smart Home",
+      "grid": [2, 3],
+      "tiles": [
+        { "type": "toggle", "label": "Living Room", "entity": "light.living_room" },
+        { "type": "sensor", "label": "Temperature", "entity": "sensor.living_room_temperature", "unit": " °C" },
+        { "type": "cover", "label": "Blinds", "entity": "cover.living_room", "attribute": "current_position" },
+        { "type": "page", "label": "All blinds", "target": "rollos" },
+        { "type": "page", "label": "Calendar & weather", "target": "kalender" },
+        { "type": "page", "label": "Departures", "target": "bus" }
+      ]
+    },
+    {
+      "id": "rollos",
+      "title": "Blinds",
+      "covers": [
+        { "entity": "cover.living_room", "label": "Living room" },
+        { "entity": "cover.kitchen", "label": "Kitchen" },
+        { "entity": "cover.bedroom", "label": "Bedroom" }
+      ]
+    },
+    {
+      "id": "kalender",
+      "title": "Calendar & weather",
+      "weather_entity": "weather.home"
+    },
+    {
+      "id": "bus",
+      "title": "Departures",
+      "refresh_service": "script.update_departures",
+      "stops": [
+        { "entity": "input_text.departures_stop_a", "label": "Main Street" },
+        { "entity": "input_text.departures_stop_b", "label": "Station" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inkotope - Open Firmware for reTerminal Sticky</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    body {
+      font-family: 'Lexend', system-ui, -apple-system, sans-serif;
+      background: #121212;
+      color: #f0f0f0;
+      max-width: 680px;
+      margin: 48px auto;
+      padding: 0 20px;
+      line-height: 1.6;
+    }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .lang-btn {
+      background: transparent; color: #ffffff; border: 1px solid #ffffff;
+      border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 14px;
+    }
+    .card {
+      background: #1a1a1a; border: 1px solid #ffffff; border-radius: 12px;
+      padding: 24px; margin-top: 24px;
+    }
+    a { color: #90caf9; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <h1>Inkotope</h1>
+    <button class="lang-btn" id="langToggle" onclick="toggleLang()">Deutsch</button>
+  </div>
+  <p id="subtitle">Open E-Ink firmware for Seeed Studio reTerminal Sticky with Lua 5.4 app runtime, EPUB reader, notes, calculator, dice game, and optional Home Assistant dashboard.</p>
+  <div class="card">
+    <h2 id="installTitle">Install via Browser</h2>
+    <p id="installSteps">1. Connect your reTerminal Sticky via USB-C.<br>
+       2. Click Install in Chrome or Edge.<br>
+       3. Complete the guided setup directly on the device screen (English or German).</p>
+    <esp-web-install-button manifest="./manifest.json"></esp-web-install-button>
+  </div>
+  <script>
+    let lang = "en";
+    const copy = {
+      en: {
+        btn: "Deutsch",
+        subtitle: "Open E-Ink firmware for Seeed Studio reTerminal Sticky with Lua 5.4 app runtime, EPUB reader, notes, calculator, dice game, and optional Home Assistant dashboard.",
+        installTitle: "Install via Browser",
+        installSteps: "1. Connect your reTerminal Sticky via USB-C.<br>2. Click Install in Chrome or Edge.<br>3. Complete the guided setup directly on the device screen (English or German)."
+      },
+      de: {
+        btn: "English",
+        subtitle: "Offene E-Ink-Firmware für das Seeed Studio reTerminal Sticky mit Lua-5.4-App-Plattform, EPUB-Reader, Notizen, Taschenrechner, Würfelspiel und optionalem Home-Assistant-Dashboard.",
+        installTitle: "Per Browser installieren",
+        installSteps: "1. reTerminal Sticky per USB-C anschließen.<br>2. In Chrome oder Edge auf Installieren klicken.<br>3. Geführte Ersteinrichtung direkt auf dem Display abschließen (Englisch oder Deutsch)."
+      }
+    };
+    function toggleLang() {
+      lang = lang === "en" ? "de" : "en";
+      document.documentElement.lang = lang;
+      document.getElementById("langToggle").textContent = copy[lang].btn;
+      document.getElementById("subtitle").textContent = copy[lang].subtitle;
+      document.getElementById("installTitle").textContent = copy[lang].installTitle;
+      document.getElementById("installSteps").innerHTML = copy[lang].installSteps;
+    }
+  </script>
+</body>
+</html>
