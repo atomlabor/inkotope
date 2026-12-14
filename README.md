@@ -30,6 +30,13 @@ The interface is English by default; German can be selected on the device.
 - **Not yet tested** on units with the newer **SSD2677** display controller (Seeed ships these since about November 2026).
 - microSD card (FAT32) for books, pictures, apps and `dashboard.json`.
 
+## Install from the browser
+
+Open **[atomlabor.github.io/inkotope](https://atomlabor.github.io/inkotope/)** in Chrome or Edge, connect the Sticky via
+USB-C and click *Install*. The page always offers the latest build from `main`. Release images are on the
+[Releases page](https://github.com/atomlabor/inkotope/releases): `inkotope.factory.bin` for a first install over USB
+(written at offset `0x0`), `inkotope.ota.bin` for updates through the web interface.
+
 ## Build and flash
 
 Requires ESPHome 2026.11 or newer.
@@ -41,8 +48,8 @@ esphome upload inkotope.yaml          # first time via USB-C
 
 Later updates can be installed over the air: open `http://inkotope.local/` and upload the `.ota.bin`.
 
-The GitHub workflow in `.github/workflows/build.yml` compiles the firmware on every push to `main` and attaches the
-factory image as a build artifact.
+The GitHub workflow in `.github/workflows/build.yml` compiles the firmware on every push, publishes the browser installer
+from `main` on GitHub Pages and creates a release with the firmware files for every tag `v*`.
 
 ## First start
 
@@ -97,6 +104,10 @@ Funktionen: Uhr als Startseite (mit angehefteter Notiz oder To-Do-Liste), Home-A
 `/dashboard.json`, EPUB-Reader, Bildbetrachter und Bilderrahmen, Dateiverwaltung im Browser unter
 `http://inkotope.local/dateien`, Bildschirmtastatur und Bluetooth-Tastatur, Notizen & To-Dos, Taschenrechner,
 Würfelspiel *10 000* (Würfeln durch Schütteln), automatische Drehung, Timer und Pomodoro.
+
+Installation im Browser: [atomlabor.github.io/inkotope](https://atomlabor.github.io/inkotope/) in Chrome oder Edge öffnen,
+Sticky per USB-C anschließen, *Install* klicken. Firmware-Dateien gibt es auch unter
+[Releases](https://github.com/atomlabor/inkotope/releases).
 
 Einrichtung: Mit dem WLAN **Inkotope-Setup** verbinden, Heimnetz wählen, dann der Einrichtung auf dem Display folgen.
 Die Sprache lässt sich auf dem Gerät auf Deutsch umstellen.
