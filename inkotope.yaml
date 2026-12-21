@@ -37,6 +37,7 @@ esphome:
             gpio_deep_sleep_hold_dis();
         - pcf8563.read_time:
         - lambda: |-
+            esphome::inkapp::tz_apply(id(tz_idx));
             id(apps).set_redraw_callback([](bool voll) -> bool {
               if (id(boot_splash) || id(seite) != 30) return true;
               if (id(epaper_display).is_updating() || id(nur_zeichnen).is_running()) return false;
@@ -278,6 +279,7 @@ globals:
   - {id: nacht_bis, type: int, restore_value: true, initial_value: "6"}
   - {id: nacht_stil, type: int, restore_value: true, initial_value: "0"}
   - {id: settings_tab, type: int, initial_value: "0"}
+  - {id: tz_idx, type: int, restore_value: true, initial_value: "0"}   # 0 = Auto (Vorgabe/Home Assistant)
   - {id: letzte_aktion, type: uint32_t, initial_value: "0"}
   - {id: cover_ist, type: std::string}
   - {id: cover_soll, type: std::string}
@@ -1312,6 +1314,25 @@ script:
           } else if (art == "btlayout") {
             id(ble_layout) = atoi(t[1].c_str()) & 1;
             zeichnen = true;
+          } else if (art == "tz") {
+            const int n = esphome::inkapp::tz_count();
+            id(tz_idx) = ((id(tz_idx) + atoi(t[1].c_str())) % n + n) % n;
+            esphome::inkapp::tz_apply(id(tz_idx));
+            zeichnen = true;
+          } else if (art == "lage") {
+            if (t[1] == "a") {
+              id(auto_drehen).turn_on();
+            } else if (t[1] == "q") {
+              id(auto_drehen).turn_off();
+              id(lage_setzen).execute(id(quer_umkehren).state ? 2 : 0);
+            } else if (t[1] == "h") {
+              id(auto_drehen).turn_off();
+              id(lage_setzen).execute(id(hochkant_umkehren).state ? 3 : 1);
+            } else if (t[1] == "f") {
+              if (id(drehung) & 1) id(hochkant_umkehren).toggle();
+              else id(quer_umkehren).toggle();
+            }
+            zeichnen = true;
           } else if (art == "stab") {
             id(settings_tab) = atoi(t[1].c_str());
             zeichnen = true;
@@ -1688,6 +1709,7 @@ time:
     on_time:
       - seconds: 0
         then:
+          - lambda: 'esphome::inkapp::tz_apply(id(tz_idx));'   # gewählte Zone behält Vorrang vor Home Assistant
           - if:
               condition: {lambda: 'return id(seite) == 0 && !id(boot_splash);'}
               then: [script.execute: nur_zeichnen]
@@ -2557,10 +2579,12 @@ display:
           const int bw3 = (BW - 2 * m - 2 * gap) / 3;
           const int bw4 = (BW - 2 * m - 3 * gap) / 4;
           const int th = hoch ? 44 : 36;
-          knopf_text(m, oben, bw, th, de ? "Allgemein" : "General", id(settings_tab) == 0);
-          zone(m, oben, bw, th, "stab:0");
-          knopf_text(m + bw + gap, oben, bw, th, de ? "Uhr & Nacht" : "Clock & Night", id(settings_tab) == 1);
-          zone(m + bw + gap, oben, bw, th, "stab:1");
+          knopf_text(m, oben, bw3, th, de ? "Allgemein" : "General", id(settings_tab) == 0);
+          zone(m, oben, bw3, th, "stab:0");
+          knopf_text(m + bw3 + gap, oben, bw3, th, de ? "Uhr & Nacht" : "Clock & Night", id(settings_tab) == 1);
+          zone(m + bw3 + gap, oben, bw3, th, "stab:1");
+          knopf_text(m + 2 * (bw3 + gap), oben, bw3, th, de ? "Zeit & Lage" : "Time & Display", id(settings_tab) == 2);
+          zone(m + 2 * (bw3 + gap), oben, bw3, th, "stab:2");
 
           int y = oben + th + (hoch ? 12 : 8);
           const int avail_s = yende - y;
@@ -2596,6 +2620,57 @@ display:
             knopf_text(m + bw4 + gap, y + lbl_h, bw4, bh5, de ? "Dateien" : "Files", false); zone(m + bw4 + gap, y + lbl_h, bw4, bh5, "seite:15");
             knopf_text(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "Tutorial", false); zone(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "seite:17");
             knopf_text(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "Setup", false); zone(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "app:dashboard:setup");
+          } else if (id(settings_tab) == 2) {
+            // Zeitzone: ‹ Name ›
+            it.print(m, y, id(f_label), S, de ? "ZEITZONE" : "TIME ZONE");
+            {
+              const int tzi = id(tz_idx);
+              const int kw = hoch ? 70 : 64;
+              const int mw = BW - 2 * m - 2 * (kw + gap);
+              knopf_text(m, y + lbl_h, kw, bh5, "\u2039", false); zone(m, y + lbl_h, kw, bh5, "tz:-1");
+              std::string nm = tzi == 0 ? std::string(de ? "Automatisch (Home Assistant, sonst Berlin)"
+                                                         : "Automatic (Home Assistant, else Berlin)")
+                                        : std::string(esphome::inkapp::tz_name(tzi)) + "  (" + esphome::inkapp::tz_offset(tzi) + ")";
+              auto *nf = schrift(nm, {id(f_text_b), id(f_text), id(f_klein)}, mw - 16);
+              knopf_text(m + kw + gap, y + lbl_h, mw, bh5, "", true);
+              it.print(m + kw + gap + mw / 2, y + lbl_h + bh5 / 2, nf, W, TextAlign::CENTER, passt(nm, nf, mw - 16).c_str());
+              zone(m + kw + gap, y + lbl_h, mw, bh5, "tz:1");
+              knopf_text(m + kw + gap + mw + gap, y + lbl_h, kw, bh5, "\u203a", false); zone(m + kw + gap + mw + gap, y + lbl_h, kw, bh5, "tz:1");
+            }
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "UHRZEIT JETZT" : "CURRENT TIME");
+            {
+              auto jetzt = id(ntp_time).now();
+              if (!jetzt.is_valid()) jetzt = id(rtc_time).now();
+              char zb[48];
+              if (jetzt.is_valid())
+                snprintf(zb, sizeof(zb), de ? "%02d:%02d  ·  %02d.%02d.%04d" : "%02d:%02d  ·  %04d-%02d-%02d", jetzt.hour, jetzt.minute,
+                         de ? jetzt.day_of_month : jetzt.year, jetzt.month, de ? jetzt.year : jetzt.day_of_month);
+              else
+                snprintf(zb, sizeof(zb), "%s", de ? "noch nicht synchronisiert" : "not synced yet");
+              it.print(m, y + lbl_h + 4, id(f_mittel), S, zb);
+            }
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "BILDSCHIRMLAGE" : "SCREEN ORIENTATION");
+            {
+              const bool ad = id(auto_drehen).state;
+              const bool hk = id(drehung) & 1;
+              knopf_text(m, y + lbl_h, bw3, bh5, de ? "Automatisch" : "Automatic", ad); zone(m, y + lbl_h, bw3, bh5, "lage:a");
+              knopf_text(m + bw3 + gap, y + lbl_h, bw3, bh5, de ? "Quer" : "Landscape", !ad && !hk); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "lage:q");
+              knopf_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, de ? "Hochkant" : "Portrait", !ad && hk); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "lage:h");
+            }
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "UMDREHEN (180°)" : "FLIP (180°)");
+            knopf_text(m, y + lbl_h, bw, bh5, de ? "Diese Lage drehen" : "Flip this orientation", false); zone(m, y + lbl_h, bw, bh5, "lage:f");
+            it.print(m + bw + gap, y + lbl_h + 4, id(f_klein), S, de ? "Auto: Gerät einfach drehen" : "Auto: just rotate the device");
+            y += step5;
+
+            it.print(m, y, id(f_label), S, de ? "TIPP" : "TIP");
+            it.print(m, y + lbl_h + 4, id(f_klein), S, de ? "Uhr, Timer und Pomodoro gibt es quer und hochkant."
+                                                         : "Clock, timer and Pomodoro work in landscape and portrait.");
           } else {
             it.print(m, y, id(f_label), S, de ? "UHR-DESIGN" : "CLOCK DESIGN");
             knopf_text(m, y + lbl_h, bw3, bh5, de ? "Klassisch" : "Classic", id(uhr_stil) == 0); zone(m, y + lbl_h, bw3, bh5, "uhrstil:0");
@@ -2732,7 +2807,7 @@ display:
           zone(m, oben, bw3, th, id(bt_an) ? "bt:0" : "bt:1");
           knopf_text(m + bw3 + gap, oben, bw3, th, id(ble_scanning) ? (de ? "Suche..." : "Scanning...") : (de ? "Suchen" : "Scan"), id(ble_scanning));
           zone(m + bw3 + gap, oben, bw3, th, "btscan:1");
-          knopf_text(m + 2 * (bw3 + gap), oben, bw3, th, de ? "‹ Settings" : "‹ Settings", false);
+          knopf_text(m + 2 * (bw3 + gap), oben, bw3, th, de ? "‹ Einstellungen" : "‹ Settings", false);
           zone(m + 2 * (bw3 + gap), oben, bw3, th, "seite:16");
 
           int y = oben + th + 8;
@@ -2754,7 +2829,27 @@ display:
               ? (de ? "Bluetooth ist aus. Tippe oben auf 'BT: Aus' oder 'Suchen'." : "Bluetooth is off. Tap 'BT: Off' or 'Scan' above.")
               : (id(ble_scanning) ? (de ? "Suche nach BLE-Tastaturen & Geräten..." : "Scanning for BLE keyboards & devices...")
                                   : (de ? "Keine Geräte gefunden. Tippe auf 'Suchen'." : "No devices found. Tap 'Scan'."));
-            it.print(BW / 2, y + (yende - y) / 2, id(f_text), S, TextAlign::CENTER, passt(hint, id(f_text), BW - 2 * m - 24).c_str());
+            it.print(BW / 2, y + 26, id(f_text_b), S, TextAlign::CENTER, passt(hint, id(f_text_b), BW - 2 * m - 24).c_str());
+            // Kurzanleitung – nur BLE-Tastaturen (Bluetooth Low Energy) werden unterstützt
+            static const char *const schritte_de[] = {
+                "1. BT einschalten (oben links).",
+                "2. Tastatur in den Kopplungsmodus bringen",
+                "    (meist Bluetooth-/Fn-Taste halten, bis sie blinkt).",
+                "3. 'Suchen' tippen, dann die Tastatur in der Liste antippen.",
+                "4. Layout wählen: QWERTZ (deutsch) oder QWERTY.",
+                "Nur Bluetooth-LE-Tastaturen. Danach einfach in Notizen tippen."};
+            static const char *const schritte_en[] = {
+                "1. Turn BT on (top left).",
+                "2. Put the keyboard into pairing mode",
+                "    (usually hold its Bluetooth/Fn key until it blinks).",
+                "3. Tap 'Scan', then tap your keyboard in the list.",
+                "4. Pick the layout: QWERTY (US) or QWERTZ (German).",
+                "Bluetooth LE keyboards only. Then just type in Notes."};
+            int sy = y + 60;
+            const int slh = hoch ? 34 : 26;
+            for (int si = 0; si < 6 && sy + slh < yende; si++, sy += slh)
+              it.print(m + 16, sy, si == 5 ? id(f_label) : id(f_klein), S,
+                       passt(de ? schritte_de[si] : schritte_en[si], id(f_klein), BW - 2 * m - 32).c_str());
           } else {
             const int max_vis = hoch ? 8 : 5;
             const int vis = std::min(n_dev, max_vis);

@@ -395,7 +395,7 @@ static int l_wifi_save(lua_State *L) {
   std::string s = luaL_checkstring(L, 1), p = luaL_optstring(L, 2, "");
   if (s.empty() || s.size() > 32) {
     lua_pushnil(L);
-    lua_pushstring(L, "Netzname ungültig");
+    lua_pushstring(L, ink_tr("Netzname ungültig").c_str());
     return 2;
   }
   if (!p.empty() && (p.size() < 8 || p.size() > 63)) {
@@ -420,7 +420,7 @@ static int l_wifi_save(lua_State *L) {
   } else {
     if ((int) g_netze.size() >= MAX_NETZE) {
       lua_pushnil(L);
-      lua_pushstring(L, "Höchstens 8 Netze – erst eins entfernen");
+      lua_pushstring(L, ink_tr("Höchstens 8 Netze – erst eins entfernen").c_str());
       return 2;
     }
     g_netze.push_back({s, p});

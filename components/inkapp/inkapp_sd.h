@@ -39,6 +39,8 @@ bool sd_write_file(const std::string &rel, const char *data, size_t n, std::stri
 bool sd_zip_read(const std::string &rel, uint32_t off, uint16_t method, uint32_t csize, uint32_t size, uint32_t crc,
                  PsString &out, std::string &err);
 InkApp *inkapp_current();
+bool ink_de();
+std::string ink_tr(const std::string &msg);
 
 // Aufträge der Datei-Weboberfläche (http://<gerät>/dateien): kommen aus dem Webserver-Task,
 // werden im Hauptprogramm abgearbeitet (die Karte teilt sich den Bus mit dem Display)

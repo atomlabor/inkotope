@@ -409,7 +409,7 @@ static void dither_(uint8_t *gray, int w, int h, Canvas *c) {
 
 static int fail_(lua_State *L, const std::string &e) {
   lua_pushnil(L);
-  lua_pushstring(L, e.c_str());
+  lua_pushstring(L, ink_tr(e).c_str());
   return 2;
 }
 

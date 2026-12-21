@@ -72,6 +72,24 @@ from `main` on GitHub Pages and creates a release with the firmware files for ev
 2. Follow the setup on the device screen (language, optional Home Assistant).
 3. Copy books, pictures and apps to the SD card – or use `http://inkotope.local/dateien` in your browser.
 
+### Time zone, portrait mode
+
+*Settings → Time & Display*: pick your time zone (default: Automatic = from Home Assistant, otherwise Berlin) and the
+screen orientation – Automatic (follows the accelerometer), Landscape or Portrait. Clock, timer and Pomodoro have
+layouts for both orientations. The quick bar (swipe down from the top) has a rotation toggle as well.
+
+### Bluetooth keyboard
+
+Only **Bluetooth LE** (Low Energy) keyboards work; classic-only Bluetooth keyboards do not.
+
+1. *Settings → General → Bluetooth → Devices ›* (or the BT tile in the quick bar) and turn BT on.
+2. Put the keyboard into pairing mode – usually hold its Bluetooth/Fn key until the light blinks.
+3. Tap *Scan*, then tap your keyboard in the list.
+4. Choose the layout: QWERTY (US) or QWERTZ (German).
+
+Then open *Notes* and type. While a keyboard is connected the on-screen keyboard stays hidden; *On-screen keys*
+brings it back.
+
 ### Home Assistant dashboard
 
 Copy [`dashboard.example.json`](dashboard.example.json) to the SD card as `/dashboard.json` and adjust the entity IDs.
@@ -126,6 +144,9 @@ Sticky per USB-C anschließen, *Install* klicken. Firmware-Dateien gibt es auch 
 
 Einrichtung: Mit dem WLAN **Inkotope-Setup** verbinden, Heimnetz wählen, dann der Einrichtung auf dem Display folgen.
 Die Sprache lässt sich auf dem Gerät auf Deutsch umstellen.
+
+Zeitzone und Hochformat: *Einstellungen → Zeit & Lage*. Bluetooth-Tastatur (nur Bluetooth LE): *Einstellungen → Allgemein →
+Geräte ›*, BT an, Tastatur in den Kopplungsmodus bringen, *Suchen*, Tastatur antippen, QWERTZ oder QWERTY wählen.
 
 **Bilder:** siehe [Screenshots](#screenshots).
 

@@ -1065,7 +1065,7 @@ Canvas *sd_load_cover(const std::string &rel) {
 
 static int fail_(lua_State *L, const std::string &err) {
   lua_pushnil(L);
-  lua_pushstring(L, err.c_str());
+  lua_pushstring(L, ink_tr(err).c_str());
   return 2;
 }
 

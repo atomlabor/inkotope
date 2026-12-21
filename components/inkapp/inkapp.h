@@ -282,5 +282,17 @@ class InkApp : public Component {
   void add_sd_apps_(std::vector<AppInfo> &list);
 };
 
+// Oberflächensprache (Einstellung "lang"): true = Deutsch. Meldungen der Firmware sind intern
+// deutsch; ink_tr() übersetzt sie für die englische Oberfläche, bevor sie Apps oder Nutzer sehen.
+bool ink_de();
+std::string ink_tr(const std::string &msg);
+
+// Zeitzone (Einstellungen › Zeit & Anzeige). 0 = automatisch (Firmware-Vorgabe bzw. von Home Assistant),
+// sonst ein Eintrag aus der eingebauten Liste. tz_apply() beim Start, bei Änderung und jede Minute aufrufen.
+int tz_count();
+const char *tz_name(int idx);
+const char *tz_offset(int idx);
+void tz_apply(int idx);
+
 }  // namespace inkapp
 }  // namespace esphome

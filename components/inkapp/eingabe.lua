@@ -7,6 +7,7 @@ local Eingabe
 do
   local E = {}
   local kb = nil
+  local function T(en, de) return ctx.i18n.locale == "de" and de or en end
 
   -- ---------- Text (UTF-8)
   local function weg(t)
@@ -27,7 +28,7 @@ do
 
   local function lang()
     local l = sys.pref_get("kb_lang")
-    if l ~= "en" then l = "de" end
+    if l ~= "en" and l ~= "de" then l = ctx.i18n.locale end   -- nie gewählt: wie die Oberfläche
     return l
   end
 
@@ -41,7 +42,7 @@ do
   end
 
   local function anfuegen(c)
-    if kb.max and #kb.text + #c > kb.max then kb.note = "Text ist voll"; return end
+    if kb.max and #kb.text + #c > kb.max then kb.note = T("Text is full", "Text ist voll"); return end
     kb.text = kb.text .. c
     kb.note = nil
   end
@@ -91,8 +92,8 @@ do
       if not kb.multiline then L.fh = min(L.fh, 96) end
       local yb = h - 6 - bh
       local bw = (w - 8 - 2 * 6) // 3
-      L.keys[1] = { x = 4, y = yb, w = bw, h = bh - 6, code = "osk", label = "Bildschirmtastatur" }
-      L.keys[2] = { x = 4 + bw + 6, y = yb, w = bw, h = bh - 6, code = "info", label = "BT-Tastatur aktiv" }
+      L.keys[1] = { x = 4, y = yb, w = bw, h = bh - 6, code = "osk", label = T("On-screen keys", "Bildschirmtastatur") }
+      L.keys[2] = { x = 4 + bw + 6, y = yb, w = bw, h = bh - 6, code = "info", label = T("BT keyboard active", "BT-Tastatur aktiv") }
       L.keys[3] = { x = 4 + 2 * (bw + 6), y = yb, w = w - 8 - 2 * (bw + 6), h = bh - 6, code = "ok", label = kb.ok_label }
       L.kompakt = true
       return L
@@ -111,7 +112,7 @@ do
     -- untere Reihe (Zwanzigstel der Breite)
     local unten = { { kb.mode == "abc" and "sym" or "abc", 3, kb.mode == "abc" and "?123" or "ABC" }, { ",", 2, "," } }
     unten[#unten + 1] = { " ", kb.multiline and 5 or 7, "" }
-    if kb.multiline then unten[#unten + 1] = { "\n", 2, "Neu" } end
+    if kb.multiline then unten[#unten + 1] = { "\n", 2, T("Enter", "Neu") } end
     unten[#unten + 1] = { "lang", 2, kb.lang == "de" and "DE" or "EN" }
     unten[#unten + 1] = { ".", 2, "." }
     unten[#unten + 1] = { "ok", 4, kb.ok_label }
@@ -173,14 +174,14 @@ do
     local bf = pick_font(19, true)
     local abw = 140
     g:rect(w - abw - 8, 8, abw, 40, { radius = 10, line_width = 2 })
-    g:text(w - abw - 8, 8, abw, 40, "Abbrechen", { font = bf, align = "center", valign = "middle" })
+    g:text(w - abw - 8, 8, abw, 40, T("Cancel", "Abbrechen"), { font = bf, align = "center", valign = "middle" })
     local rx = w - abw - 16
     if kb.secret then
       g:rect(rx - 120, 8, 120, 40, { radius = 10, line_width = 2, fill = kb.reveal and true or nil })
-      g:text(rx - 120, 8, 120, 40, kb.reveal and "Verbergen" or "Zeigen", { font = bf, align = "center", valign = "middle", color = kb.reveal and 0 or 15 })
+      g:text(rx - 120, 8, 120, 40, kb.reveal and T("Hide", "Verbergen") or T("Show", "Zeigen"), { font = bf, align = "center", valign = "middle", color = kb.reveal and 0 or 15 })
       rx = rx - 128
     end
-    local titel = kb.title or "Eingabe"
+    local titel = kb.title or T("Input", "Eingabe")
     if sys.measure(tf.idx, titel) > rx - 20 then tf = pick_font(17, true) end
     g:text(12, 8, rx - 20, 40, titel, { font = tf, valign = "middle", wrap = true })
     -- Textfeld
@@ -338,7 +339,7 @@ do
   function E.open(o, fn)
     o = type(o) == "table" and o or {}
     kb = {
-      title = o.title and tostring(o.title) or "Eingabe",
+      title = o.title and tostring(o.title) or T("Input", "Eingabe"),
       text = o.text and tostring(o.text) or "",
       hint = o.hint or o.placeholder,
       max = tonumber(o.max_bytes),

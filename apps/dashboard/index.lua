@@ -1082,7 +1082,7 @@ local function load_gallery_async(tries)
       collectgarbage("collect")
       if C.budget and C.budget.extend then C.budget:extend(15000) end
       local lyr, why = C.sd:image(path, W, H, { fill = gal_fill() })
-      if not lyr and type(why) == "string" and why:find("Speicher") then
+      if not lyr and type(why) == "string" and (why:find("Speicher") or why:find("memory")) then
         -- Speicher freiräumen (Spotify-Cover) und einmal neu versuchen
         if cover_layer then cover_layer:release(); cover_layer = nil; cover_url_loaded = "" end
         collectgarbage("collect")

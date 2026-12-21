@@ -4,6 +4,10 @@
 #include "inkapp_ha.h"
 #include "inkapp_web.h"
 #include "esphome/core/application.h"
+#include "esphome/core/defines.h"
+#ifdef USE_TIME_TIMEZONE
+#include "esphome/components/time/posix_tz.h"
+#endif
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/components/json/json_util.h"
@@ -90,7 +94,8 @@ static void ia_hook(lua_State *L, lua_Debug *) {
   if (s == nullptr)
     return;
   if (s->deadline_ != 0 && (int32_t) (millis() - s->deadline_) > 0)
-    luaL_error(L, "Zeitlimit überschritten (%d s)", (int) ((millis() - s->call_start_) / 1000));
+    luaL_error(L, ink_de() ? "Zeitlimit überschritten (%d s)" : "Time limit exceeded (%d s)",
+               (int) ((millis() - s->call_start_) / 1000));
   App.feed_wdt();
 }
 
@@ -440,7 +445,7 @@ static int l_pattern(lua_State *L) {
 static font::Font *font_at_(lua_State *L, int idx) {
   lua_Integer i = luaL_checkinteger(L, idx);
   if (g_self == nullptr || i < 1 || i > (lua_Integer) g_self->fonts_.size())
-    luaL_error(L, "ungültige Schrift");
+    luaL_error(L, ink_de() ? "ungültige Schrift" : "invalid font");
   return g_self->fonts_[i - 1].font;
 }
 static int l_text(lua_State *L) {
@@ -1428,6 +1433,177 @@ void InkApp::finish_() {
 std::string InkApp::sd_status() { return sd_status_text(); }
 InkApp *inkapp_current() { return g_self; }
 
+// ---------------------------------------------------------------- Zeitzonen
+namespace {
+struct TzDef {
+  const char *name;
+  const char *off;
+  int16_t std_min;      // UTC-Versatz in Minuten, östlich positiv
+  uint8_t dst;          // 0 keine Sommerzeit, 1 EU, 2 USA/Kanada, 3 Australien (Süd-Ost), 4 Neuseeland
+};
+const TzDef TZ[] = {
+    {"Auto", "", 0, 0},
+    {"UTC", "UTC", 0, 0},
+    {"London · Dublin · Lisbon", "UTC+0/+1", 0, 1},
+    {"Berlin · Paris · Amsterdam", "UTC+1/+2", 60, 1},
+    {"Athens · Helsinki · Kyiv", "UTC+2/+3", 120, 1},
+    {"Istanbul · Moscow", "UTC+3", 180, 0},
+    {"Dubai", "UTC+4", 240, 0},
+    {"India", "UTC+5:30", 330, 0},
+    {"Bangkok · Jakarta", "UTC+7", 420, 0},
+    {"China · Singapore · Perth", "UTC+8", 480, 0},
+    {"Tokyo · Seoul", "UTC+9", 540, 0},
+    {"Brisbane", "UTC+10", 600, 0},
+    {"Sydney · Melbourne", "UTC+10/+11", 600, 3},
+    {"Auckland", "UTC+12/+13", 720, 4},
+    {"Honolulu", "UTC-10", -600, 0},
+    {"Anchorage", "UTC-9/-8", -540, 2},
+    {"Los Angeles · Vancouver", "UTC-8/-7", -480, 2},
+    {"Denver · Calgary", "UTC-7/-6", -420, 2},
+    {"Phoenix", "UTC-7", -420, 0},
+    {"Chicago · Mexico City", "UTC-6/-5", -360, 2},
+    {"New York · Toronto", "UTC-5/-4", -300, 2},
+    {"São Paulo · Buenos Aires", "UTC-3", -180, 0},
+    {"Johannesburg · Cairo", "UTC+2", 120, 0},
+};
+constexpr int TZ_N = sizeof(TZ) / sizeof(TZ[0]);
+}  // namespace
+
+int tz_count() { return TZ_N; }
+const char *tz_name(int idx) { return (idx >= 0 && idx < TZ_N) ? TZ[idx].name : "?"; }
+const char *tz_offset(int idx) { return (idx >= 0 && idx < TZ_N) ? TZ[idx].off : ""; }
+
+void tz_apply(int idx) {
+#ifdef USE_TIME_TIMEZONE
+  using namespace esphome::time;
+  static ParsedTimezone automatisch{};
+  static ParsedTimezone eigen{};
+  static bool aktiv = false;
+  auto gleich = [](const ParsedTimezone &a, const ParsedTimezone &b) {
+    return a.std_offset_seconds == b.std_offset_seconds && a.dst_offset_seconds == b.dst_offset_seconds &&
+           a.dst_start.type == b.dst_start.type && a.dst_start.month == b.dst_start.month &&
+           a.dst_end.month == b.dst_end.month && a.dst_start.time_seconds == b.dst_start.time_seconds;
+  };
+  if (idx <= 0 || idx >= TZ_N) {
+    if (aktiv)
+      set_global_tz(automatisch);
+    aktiv = false;
+    return;
+  }
+  const TzDef &d = TZ[idx];
+  ParsedTimezone tz{};
+  tz.std_offset_seconds = -d.std_min * 60;   // POSIX: westlich positiv
+  tz.dst_offset_seconds = tz.std_offset_seconds - 3600;
+  auto regel = [](DSTRule &r, uint8_t monat, uint8_t woche, int32_t sek) {
+    r.type = DSTRuleType::MONTH_WEEK_DAY;
+    r.month = monat;
+    r.week = woche;
+    r.day_of_week = 0;   // Sonntag
+    r.day = 0;
+    r.time_seconds = sek;
+  };
+  switch (d.dst) {
+    case 1: {   // EU: letzter Sonntag März/Oktober, 01:00 UTC
+      const int32_t lokal = 3600 + d.std_min * 60;
+      regel(tz.dst_start, 3, 5, lokal);
+      regel(tz.dst_end, 10, 5, lokal + 3600);
+      break;
+    }
+    case 2:   // USA/Kanada: 2. Sonntag März, 1. Sonntag November, 02:00 lokal
+      regel(tz.dst_start, 3, 2, 7200);
+      regel(tz.dst_end, 11, 1, 7200);
+      break;
+    case 3:   // Australien: 1. Sonntag Oktober bis 1. Sonntag April
+      regel(tz.dst_start, 10, 1, 7200);
+      regel(tz.dst_end, 4, 1, 10800);
+      break;
+    case 4:   // Neuseeland: letzter Sonntag September bis 1. Sonntag April
+      regel(tz.dst_start, 9, 5, 7200);
+      regel(tz.dst_end, 4, 1, 10800);
+      break;
+    default:
+      tz.dst_offset_seconds = tz.std_offset_seconds;
+      break;
+  }
+  const ParsedTimezone &jetzt = get_global_tz();
+  if (!aktiv || !gleich(jetzt, eigen))
+    automatisch = jetzt;   // Vorgabe bzw. von Home Assistant gesetzt – für „Auto" merken
+  eigen = tz;
+  aktiv = true;
+  if (!gleich(jetzt, tz))
+    set_global_tz(tz);
+#endif
+}
+
+bool ink_de() {
+  static bool de = false;
+  static uint32_t stand = 0;
+  if (g_self != nullptr && (stand == 0 || millis() - stand > 2000)) {   // NVS nicht bei jedem Aufruf lesen
+    de = g_self->pref_get("lang") == "de";
+    stand = millis() | 1;
+  }
+  return de;
+}
+
+std::string ink_tr(const std::string &msg) {
+  if (ink_de() || msg.empty())
+    return msg;
+  // Längere Wendungen zuerst, damit Teilstücke nicht vorher ersetzt werden
+  static const char *const paare[][2] = {
+      {"Bitte als JPG speichern oder über die Weboberfläche verkleinert hochladen",
+       "Please save it as JPG or upload a resized copy through the web interface"},
+      {"PNG braucht zu lange (über 20 s) – bitte als JPG speichern", "PNG takes too long (over 20 s) – please save it as JPG"},
+      {"Datei zu groß für den freien Speicher", "File too large for the free memory"},
+      {"bitte verkleinert hochladen", "please upload a smaller copy"},
+      {"Bildformat unbekannt (JPEG, PNG oder BMP)", "Unknown image format (JPEG, PNG or BMP)"},
+      {"Höchstens 8 Netze – erst eins entfernen", "At most 8 networks – remove one first"},
+      {"wird aus Home Assistant geladen …", "loading from Home Assistant …"},
+      {"ZIP-Verfahren nicht unterstützt", "ZIP compression method not supported"},
+      {"PNG unvollständig oder zu groß", "PNG incomplete or too large"},
+      {"BMP-Format nicht unterstützt", "BMP format not supported"},
+      {"JPEG wird nicht unterstützt", "JPEG is not supported"},
+      {"PNG wird nicht unterstützt", "PNG is not supported"},
+      {"Zeitlimit überschritten", "Time limit exceeded"},
+      {"Kein Speicher für Lua", "Not enough memory for Lua"},
+      {"Ordner nicht lesbar", "Folder not readable"},
+      {"Ordner nicht leer", "Folder not empty"},
+      {"zu tief verschachtelt", "nested too deeply"},
+      {"unbekannter Auftrag", "unknown job"},
+      {"die Wurzel bleibt", "the root folder cannot be changed"},
+      {"nicht verschiebbar", "cannot be moved"},
+      {"nicht schreibbar", "not writable"},
+      {"nicht löschbar", "cannot be deleted"},
+      {"nicht gefunden", "not found"},
+      {"nicht lesbar", "not readable"},
+      {"ungültige Schrift", "invalid font"},
+      {"ungültiger Pfad", "invalid path"},
+      {"ungültiger Bereich", "invalid range"},
+      {"ungültiges Ziel", "invalid target"},
+      {"Netzname ungültig", "invalid network name"},
+      {"ZIP beschädigt", "ZIP damaged"},
+      {"Eintrag zu groß", "entry too large"},
+      {"Prüfsumme falsch", "checksum mismatch"},
+      {"BMP unvollständig", "BMP incomplete"},
+      {"PNG zu groß", "PNG too large"},
+      {"JPEG-Fehler", "JPEG error"},
+      {"kein Speicher", "out of memory"},
+      {"PSRAM frei", "PSRAM free"},
+      {"größter Block", "largest block"},
+      {"kein ZIP", "not a ZIP file"},
+      {"ist abgestürzt", "has crashed"},
+  };
+  std::string s = msg;
+  for (auto &p : paare) {
+    const size_t n = strlen(p[0]);
+    size_t pos = 0;
+    while ((pos = s.find(p[0], pos)) != std::string::npos) {
+      s.replace(pos, n, p[1]);
+      pos += strlen(p[1]);
+    }
+  }
+  return s;
+}
+
 // ---------------------------------------------------------------- Bücherregal
 
 static const char *const SHELF_KEY = "regal";
@@ -1896,7 +2072,7 @@ void InkApp::draw_message_(display::Display &it, const std::string &title, const
     y += lh;
   }
   it.print(w / 2, h - 40, fs, display::COLOR_OFF, TextAlign::BOTTOM_CENTER,
-           "Antippen oder OK lang = zurück zur App-Liste");
+           ink_de() ? "Antippen oder OK lang = zurück zur App-Liste" : "Tap or hold OK = back to the app list");
 }
 
 void InkApp::draw(display::Display &it) {
@@ -1914,9 +2090,9 @@ void InkApp::draw(display::Display &it) {
   this->it_ = nullptr;
   if (this->L_ == nullptr) {
     if (this->loading_)
-      this->draw_message_(it, this->cur_name_, "wird aus Home Assistant geladen …");
+      this->draw_message_(it, this->cur_name_, ink_tr("wird aus Home Assistant geladen …"));
     else if (!this->error_.empty())
-      this->draw_message_(it, this->cur_name_ + " ist abgestürzt", this->error_);
+      this->draw_message_(it, this->cur_name_ + (ink_de() ? " ist abgestürzt" : " has crashed"), ink_tr(this->error_));
   }
 }
 

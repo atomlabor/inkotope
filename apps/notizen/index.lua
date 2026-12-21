@@ -4,6 +4,7 @@
 
 local C
 local zones = {}
+local function T(en, de) return (C and C.i18n and C.i18n.locale == "de") and de or en end
 local tab = "notes"        -- notes | todo
 local view = "list"        -- list | note | edit
 local page = 1
@@ -41,11 +42,11 @@ local function pin_aktualisieren()
   if not C.clock_pin then return end
   local txt, art = "", ""
   if pin == "todo" then
-    local t, offen = { "To-Do" }, 0
+    local t, offen = { T("To-do", "To-Do") }, 0
     for _, item in ipairs(todos) do
       if not item.done then offen = offen + 1; t[#t + 1] = "• " .. tostring(item.text or "") end
     end
-    if offen == 0 then t[#t + 1] = "Alles erledigt" end
+    if offen == 0 then t[#t + 1] = T("All done", "Alles erledigt") end
     txt, art = table.concat(t, "\n"), "todo"
   elseif pin ~= "" then
     for _, n in ipairs(liste) do
@@ -71,8 +72,8 @@ local function todos_von_sd()
   local alt = {}
   for _, item in ipairs(todos) do alt[item.text] = item.id end
   local neu = {}
-  for zeile in (s .. "\n"):gmatch("([^\n]*)\n") do
-    zeile = zeile:gsub("\r", "")
+  for roh in (s .. "\n"):gmatch("([^\n]*)\n") do
+    local zeile = roh:gsub("\r", "")
     local x, rest = zeile:match("^%s*%[([ xX])%]%s*(.*)$")
     local text = (rest or zeile):gsub("^%s+", ""):gsub("%s+$", "")
     if text ~= "" then
@@ -134,7 +135,8 @@ end
 local function stempeln(n)
   local d = C.clock:now()
   n.t = d.epoch
-  n.d = string.format("%02d.%02d.%04d · %02d:%02d", d.day, d.month, d.year, d.hour, d.min)
+  n.d = (C.i18n.locale == "de") and string.format("%02d.%02d.%04d · %02d:%02d", d.day, d.month, d.year, d.hour, d.min)
+    or string.format("%04d-%02d-%02d · %02d:%02d", d.year, d.month, d.day, d.hour, d.min)
   n.f = string.format("%04d-%02d-%02d_%02d%02d%02d", d.year, d.month, d.day, d.hour, d.min, d.sec)
 end
 
@@ -184,7 +186,7 @@ local function neue_notiz(start)
     if C then C:invalidate() end
     return
   end
-  C.input:text({ title = "Neue Notiz", text = start, multiline = true, max_bytes = 4000, ok_label = "Sichern" },
+  C.input:text({ title = T("New note", "Neue Notiz"), text = start, multiline = true, max_bytes = 4000, ok_label = T("Save", "Sichern") },
     function(ctx, text)
       if text and text:match("%S") then
         local n = { id = string.format("%08x", math.random(0, 0x7fffffff)), text = text }
@@ -207,7 +209,7 @@ local function neues_todo(start)
     if C then C:invalidate() end
     return
   end
-  C.input:text({ title = "Neuer To-Do-Punkt", text = start, multiline = false, max_bytes = 300, ok_label = "Sichern" },
+  C.input:text({ title = T("New to-do item", "Neuer To-Do-Punkt"), text = start, multiline = false, max_bytes = 300, ok_label = T("Save", "Sichern") },
     function(ctx, text)
       if text and text:match("%S") then
         local clean = text:gsub("[\r\n]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
@@ -230,7 +232,7 @@ local function bearbeiten(i)
     if C then C:invalidate() end
     return
   end
-  C.input:text({ title = "Notiz bearbeiten", text = n.text, multiline = true, max_bytes = 4000, ok_label = "Sichern" },
+  C.input:text({ title = T("Edit note", "Notiz bearbeiten"), text = n.text, multiline = true, max_bytes = 4000, ok_label = T("Save", "Sichern") },
     function(ctx, text)
       if text then
         n.text = text
@@ -260,12 +262,12 @@ local function draw_top_tabs(g, W, m)
   local bw_add = W > 500 and 164 or 136
   local tab_area = W - 2 * m - bw_add - 10
   local tw = (tab_area - 8) // 2
-  knopf(g, m, m, tw, 48, "Notizen", function() tab = "notes"; view = "list" end, tab == "notes")
-  knopf(g, m + tw + 8, m, tw, 48, string.format("To-Do (%d)", #todos), function() tab = "todo"; view = "list" end, tab == "todo")
+  knopf(g, m, m, tw, 48, T("Notes", "Notizen"), function() tab = "notes"; view = "list" end, tab == "notes")
+  knopf(g, m + tw + 8, m, tw, 48, string.format(T("To-do (%d)", "To-Do (%d)"), #todos), function() tab = "todo"; view = "list" end, tab == "todo")
   if tab == "todo" then
-    knopf(g, W - m - bw_add, m, bw_add, 48, "+ Punkt", function() neues_todo("") end, true)
+    knopf(g, W - m - bw_add, m, bw_add, 48, T("+ Item", "+ Punkt"), function() neues_todo("") end, true)
   else
-    knopf(g, W - m - bw_add, m, bw_add, 48, "+ Notiz", function() neue_notiz("") end, true)
+    knopf(g, W - m - bw_add, m, bw_add, 48, T("+ Note", "+ Notiz"), function() neue_notiz("") end, true)
   end
 end
 
@@ -275,8 +277,8 @@ local function draw_list(g, W, H)
   local top = m + 62
   if #liste == 0 then
     local hinweis = hid_verbunden()
-      and "Noch keine Notizen. Tippe auf der BT-Tastatur oder oben auf „+ Notiz“ (ohne On-Screen-Tastatur)."
-      or  "Noch keine Notizen. Tippe oben auf „+ Notiz“ – die Bildschirmtastatur kann Deutsch (QWERTZ) und Englisch (Taste DE/EN)."
+      and T("No notes yet. Just type on your Bluetooth keyboard, or tap “+ Note” at the top.", "Noch keine Notizen. Tippe auf der BT-Tastatur oder oben auf „+ Notiz“ (ohne On-Screen-Tastatur).")
+      or  T("No notes yet. Tap “+ Note” at the top – the on-screen keyboard does English (QWERTY) and German (QWERTZ), switch with the EN/DE key.", "Noch keine Notizen. Tippe oben auf „+ Notiz“ – die Bildschirmtastatur kann Deutsch (QWERTZ) und Englisch (Taste DE/EN).")
     g:text(m, top + 24, W - 2 * m, 130, hinweis, { font = C.fonts:size(20), wrap = true })
     return
   end
@@ -296,12 +298,12 @@ local function draw_list(g, W, H)
     g:text(m + 16, y + 10, W - 2 * m - 32, 30, erste_zeile(n.text), { font = tf })
     local rest = n.text:gsub("^%s*[^\n]*\n?", ""):gsub("\n", " ")
     if rest ~= "" then g:text(m + 16, y + 40, W - 2 * m - 32, 24, rest, { font = sf }) end
-    g:text(m + 16, y + rh - 24, zeit_text(n) .. (pin == n.id and "  ·  an der Uhr" or ""), { font = C.fonts:size(15, pin == n.id and { bold = true } or nil) })
+    g:text(m + 16, y + rh - 24, zeit_text(n) .. (pin == n.id and T("  ·  on the clock", "  ·  an der Uhr") or ""), { font = C.fonts:size(15, pin == n.id and { bold = true } or nil) })
     zone(m, y, W - 2 * m, rh, function() cur = i; view = "note"; loeschen_frage = false end)
   end
   if seiten > 1 then
     local y = H - fuss + 2
-    g:text(m, y, W - 2 * m, 40, string.format("Seite %d von %d · wischen zum Blättern", page, seiten),
+    g:text(m, y, W - 2 * m, 40, string.format(T("Page %d of %d · swipe to turn", "Seite %d von %d · wischen zum Blättern"), page, seiten),
       { font = C.fonts:size(17), align = "center", valign = "middle" })
   end
 end
@@ -317,8 +319,8 @@ local function draw_todos(g, W, H)
 
   if #todos == 0 then
     local hinweis = hid_verbunden()
-      and "Keine To-Dos. Tippe auf der BT-Tastatur oder oben auf „+ Punkt“."
-      or  "Keine To-Dos. Tippe oben auf „+ Punkt“ für deinen ersten Eintrag."
+      and T("No to-dos. Type on your Bluetooth keyboard or tap “+ Item” at the top.", "Keine To-Dos. Tippe auf der BT-Tastatur oder oben auf „+ Punkt“.")
+      or  T("No to-dos. Tap “+ Item” at the top for your first entry.", "Keine To-Dos. Tippe oben auf „+ Punkt“ für deinen ersten Eintrag.")
     g:text(m, top + 24, W - 2 * m, 120, hinweis, { font = C.fonts:size(20), wrap = true })
     return
   end
@@ -360,9 +362,9 @@ local function draw_todos(g, W, H)
   end
 
   local hw = (W - 2 * m - 10) // 2
-  knopf(g, m, H - 54, hw, 46, pin == "todo" and "Von Uhr lösen" or "An Uhr heften", function() anheften("todo") end, pin == "todo")
+  knopf(g, m, H - 54, hw, 46, pin == "todo" and T("Unpin from clock", "Von Uhr lösen") or T("Pin to clock", "An Uhr heften"), function() anheften("todo") end, pin == "todo")
   if has_done then
-    knopf(g, m + hw + 10, H - 54, W - 2 * m - hw - 10, 46, "Erledigte entfernen", function()
+    knopf(g, m + hw + 10, H - 54, W - 2 * m - hw - 10, 46, T("Remove done", "Erledigte entfernen"), function()
       local kept = {}
       for _, itm in ipairs(todos) do
         if not itm.done then kept[#kept + 1] = itm end
@@ -371,7 +373,7 @@ local function draw_todos(g, W, H)
       sichern_todos()
     end, false)
   elseif seiten > 1 then
-    g:text(m + hw + 10, H - 54, W - 2 * m - hw - 10, 46, string.format("Seite %d/%d", todo_page, seiten),
+    g:text(m + hw + 10, H - 54, W - 2 * m - hw - 10, 46, string.format(T("Page %d/%d", "Seite %d/%d"), todo_page, seiten),
       { font = C.fonts:size(17), align = "center", valign = "middle" })
   end
 end
@@ -380,30 +382,30 @@ local function draw_note(g, W, H)
   local n = liste[cur]
   if not n then view = "list"; return draw_list(g, W, H) end
   local m = 12
-  knopf(g, m, m, 130, 48, "‹ Liste", function() view = "list" end)
+  knopf(g, m, m, 130, 48, T("‹ List", "‹ Liste"), function() view = "list" end)
   g:text(m + 146, m, W - 2 * m - 146, 48, zeit_text(n), { font = C.fonts:size(19), valign = "middle" })
   local fuss = 70
   g:text(m + 4, m + 64, W - 2 * m - 8, H - m - 64 - fuss, n.text, { font = C.fonts:size(26), wrap = true })
   local y = H - fuss + 10
   local bw = (W - 2 * m - 10) // 2
   if loeschen_frage then
-    knopf(g, m, y, bw, 52, "Wirklich löschen", function()
+    knopf(g, m, y, bw, 52, T("Really delete", "Wirklich löschen"), function()
       table.remove(liste, cur); sichern(); view = "list"; loeschen_frage = false
     end, true)
-    knopf(g, m + bw + 10, y, bw, 52, "Behalten", function() loeschen_frage = false end)
+    knopf(g, m + bw + 10, y, bw, 52, T("Keep", "Behalten"), function() loeschen_frage = false end)
   else
     local b3 = (W - 2 * m - 20) // 3
-    knopf(g, m, y, b3, 52, "Bearbeiten", function() bearbeiten(cur) end, true)
-    knopf(g, m + b3 + 10, y, b3, 52, pin == n.id and "Von Uhr lösen" or "An Uhr heften", function() anheften(n.id) end, pin == n.id)
-    knopf(g, m + 2 * (b3 + 10), y, b3, 52, "Löschen", function() loeschen_frage = true end)
+    knopf(g, m, y, b3, 52, T("Edit", "Bearbeiten"), function() bearbeiten(cur) end, true)
+    knopf(g, m + b3 + 10, y, b3, 52, pin == n.id and T("Unpin from clock", "Von Uhr lösen") or T("Pin to clock", "An Uhr heften"), function() anheften(n.id) end, pin == n.id)
+    knopf(g, m + 2 * (b3 + 10), y, b3, 52, T("Delete", "Löschen"), function() loeschen_frage = true end)
   end
 end
 
 -- Direkter Editor ohne On-Screen-Tastatur bei aktiver BLE-HID-Tastatur (nur Speichern & Abbrechen aktiv)
 local function draw_hid_edit(g, W, H)
   local m = 12
-  local titel = (edit_kind == "todo") and "Neuer To-Do-Punkt (BT-Tastatur)"
-    or (edit_idx and "Notiz bearbeiten (BT-Tastatur)" or "Neue Notiz (BT-Tastatur)")
+  local titel = (edit_kind == "todo") and T("New to-do item (BT keyboard)", "Neuer To-Do-Punkt (BT-Tastatur)")
+    or (edit_idx and T("Edit note (BT keyboard)", "Notiz bearbeiten (BT-Tastatur)") or T("New note (BT keyboard)", "Neue Notiz (BT-Tastatur)"))
   g:text(m, m + 8, W - 2 * m, 36, titel, { font = C.fonts:size(22, { bold = true }) })
   local fuss = 70
   local box_y = m + 50
@@ -414,8 +416,8 @@ local function draw_hid_edit(g, W, H)
 
   local y = H - fuss + 10
   local bw = (W - 2 * m - 10) // 2
-  knopf(g, m, y, bw, 52, "Speichern", speichern_editor, true)
-  knopf(g, m + bw + 10, y, bw, 52, "Abbrechen", function()
+  knopf(g, m, y, bw, 52, T("Save", "Speichern"), speichern_editor, true)
+  knopf(g, m + bw + 10, y, bw, 52, T("Cancel", "Abbrechen"), function()
     local was_edit = (edit_kind == "note" and edit_idx ~= nil)
     edit_text = ""
     edit_idx = nil

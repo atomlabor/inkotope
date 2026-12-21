@@ -2,6 +2,7 @@
 -- Ausgabe für die reTerminal Sticky · atomlabor.de
 
 local C
+local function T(en, de) return (C and C.i18n and C.i18n.locale == "de") and de or en end
 local W, H = 800, 480
 local view = "browse"     -- browse | read | toc | nocard
 local overlay = nil       -- { title, text, buttons = { {label, fn, primary} } } oder Lesemenü
@@ -355,11 +356,11 @@ local function open_epub(path)
   local z, err = C.sd:zip(path)
   if not z then return nil, err end
   local cont = z:read("META-INF/container.xml")
-  if not cont then return nil, "kein EPUB (container.xml fehlt)" end
+  if not cont then return nil, T("not an EPUB (container.xml missing)", "kein EPUB (container.xml fehlt)") end
   local opf_path = cont:match('full%-path%s*=%s*"([^"]+)"') or cont:match("full%-path%s*=%s*'([^']+)'")
-  if not opf_path then return nil, "EPUB ohne Inhaltsdatei" end
+  if not opf_path then return nil, T("EPUB without content file", "EPUB ohne Inhaltsdatei") end
   local opf = z:read(opf_path)
-  if not opf then return nil, "OPF fehlt: " .. opf_path end
+  if not opf then return nil, T("OPF missing: ", "OPF fehlt: ") .. opf_path end
   local base = dirof(opf_path)
   local bk = { path = path, kind = "epub", zip = z, chapters = {}, toc = {} }
   bk.title = strip_tags(opf:match("<dc:title[^>]*>(.-)</dc:title>") or "")
@@ -397,7 +398,7 @@ local function open_epub(path)
       index_of[it.href] = #bk.chapters
     end
   end
-  if #bk.chapters == 0 then return nil, "EPUB ohne Kapitel" end
+  if #bk.chapters == 0 then return nil, T("EPUB without chapters", "EPUB ohne Kapitel") end
   -- Kapitelgrößen (entpackt) für den Fortschritt nach Textmenge
   bk.total = 0
   for _, ch in ipairs(bk.chapters) do
@@ -456,7 +457,7 @@ local function chapter_paras(bk, idx)
   local ch = bk.chapters[idx]
   if bk.kind == "epub" then
     local html, err = bk.zip:read(ch.href)
-    if not html then return msg_para("Kapitel nicht lesbar: " .. tostring(err)) end
+    if not html then return msg_para(T("Chapter not readable: ", "Kapitel nicht lesbar: ") .. tostring(err)) end
     C.budget:extend(6000)
     local paras, ids = html_paras(html)
     local base = dirof(ch.href)
@@ -467,7 +468,7 @@ local function chapter_paras(bk, idx)
   end
   local start = ch.seg * TXT_SEG
   local data, err = C.sd:read(bk.path, start, TXT_SEG + 8192)
-  if not data then return msg_para("Datei nicht lesbar: " .. tostring(err)) end
+  if not data then return msg_para(T("File not readable: ", "Datei nicht lesbar: ") .. tostring(err)) end
   local a = 1
   if ch.seg > 0 then a = (data:find("\n", 1, true) or 0) + 1 end
   local b = #data
@@ -854,13 +855,13 @@ local function turn(d)
   if d > 0 then
     if cur_page < #chap.pages then cur_page = cur_page + 1
     elseif chap.idx < #book.chapters then
-      if not load_chapter(chap.idx + 1, 1, 1) then toast("Ende des Buchs") end
-    else toast("Ende des Buchs") end
+      if not load_chapter(chap.idx + 1, 1, 1) then toast(T("End of book", "Ende des Buchs")) end
+    else toast(T("End of book", "Ende des Buchs")) end
   else
     if cur_page > 1 then cur_page = cur_page - 1
     elseif chap.idx > 1 then
-      if not load_chapter(chap.idx - 1, "last", -1) then toast("Anfang des Buchs") end
-    else toast("Anfang des Buchs") end
+      if not load_chapter(chap.idx - 1, "last", -1) then toast(T("Start of book", "Anfang des Buchs")) end
+    else toast(T("Start of book", "Anfang des Buchs")) end
   end
   remember()
   C:invalidate(full and "full" or nil)
@@ -873,7 +874,7 @@ local function refresh_list()
   local list, err = C.sd:list(cwd)
   if not list then
     list_err = err
-    if cwd ~= "/" and err == "nicht gefunden" then cwd = "/"; return refresh_list() end
+    if cwd ~= "/" and (err == "nicht gefunden" or err == "not found") then cwd = "/"; return refresh_list() end
     return
   end
   for _, e in ipairs(list) do
@@ -926,7 +927,7 @@ local function open_book(path, size, kind)
     bk = open_text(path, size)
   end
   if not bk then
-    overlay = { title = "Lässt sich nicht öffnen", text = basename(path) .. "\n" .. tostring(err),
+    overlay = { title = T("Cannot be opened", "Lässt sich nicht öffnen"), text = basename(path) .. "\n" .. tostring(err),
                 buttons = { { "OK", function() overlay = nil end, true } } }
     C:invalidate()
     return
@@ -938,7 +939,7 @@ local function open_book(path, size, kind)
   else ok = load_chapter(1, 1, 1) end
   if not ok then
     book, chap = nil, nil
-    overlay = { title = "Kein lesbarer Text", text = "In " .. basename(path) .. " steht kein Text, den ich anzeigen kann.",
+    overlay = { title = T("No readable text", "Kein lesbarer Text"), text = T("", "In ") .. basename(path) .. T(" contains no text that can be shown.", " steht kein Text, den ich anzeigen kann."),
                 buttons = { { "OK", function() overlay = nil end, true } } }
     C:invalidate()
     return
@@ -989,15 +990,15 @@ end
 
 local function ask_delete(e)
   overlay = {
-    title = e.dir and "Ordner löschen?" or "Datei löschen?",
-    text = e.name .. (e.dir and "\nDer Ordner wird mit seinem ganzen Inhalt gelöscht." or "\n" .. human(e.size)),
+    title = e.dir and T("Delete folder?", "Ordner löschen?") or T("Delete file?", "Datei löschen?"),
+    text = e.name .. (e.dir and T("\nThe folder is deleted with everything in it.", "\nDer Ordner wird mit seinem ganzen Inhalt gelöscht.") or "\n" .. human(e.size)),
     buttons = {
-      { "Abbrechen", function() overlay = nil end },
-      { "Löschen", function()
+      { T("Cancel", "Abbrechen"), function() overlay = nil end },
+      { T("Delete", "Löschen"), function()
           overlay = nil
           C.budget:extend(10000)
           local ok, err = remove_tree(e.path, 0)
-          if ok then toast("Gelöscht") else toast("Nicht gelöscht: " .. tostring(err)) end
+          if ok then toast(T("Deleted", "Gelöscht")) else toast(T("Not deleted: ", "Nicht gelöscht: ") .. tostring(err)) end
           C.storage:remove("pos:" .. e.path)
           C.shelf:remove(e.path)
           refresh_list()
@@ -1049,11 +1050,11 @@ local function forget_book(path)
 end
 
 local function new_folder(where, after)
-  C.input:text({ title = "Neuer Ordner", hint = "Name des Ordners", max_bytes = 120 }, function(ctx, name)
+  C.input:text({ title = T("New folder", "Neuer Ordner"), hint = T("Folder name", "Name des Ordners"), max_bytes = 120 }, function(ctx, name)
     if name and name:match("%S") then
       name = name:gsub("[/\\:*?\"<>|]", "_")
       local ok, err = C.sd:mkdir(join(where, name))
-      toast(ok and ("Ordner „" .. name .. "“ angelegt") or ("Nicht angelegt: " .. tostring(err)))
+      toast(ok and (T("Folder “", "Ordner „") .. name .. T("” created", "“ angelegt")) or (T("Not created: ", "Nicht angelegt: ") .. tostring(err)))
     end
     if after then after() end
     refresh_list()
@@ -1062,7 +1063,7 @@ local function new_folder(where, after)
 end
 
 local function rename_entry(e)
-  C.input:text({ title = "Umbenennen", text = e.name, max_bytes = 200, no_caps = true, ok_label = "OK" }, function(ctx, name)
+  C.input:text({ title = T("Rename", "Umbenennen"), text = e.name, max_bytes = 200, no_caps = true, ok_label = "OK" }, function(ctx, name)
     if name and name ~= "" and name ~= e.name then
       name = name:gsub("[/\\:*?\"<>|]", "_")
       local to = join(parent(e.path), name)
@@ -1071,8 +1072,8 @@ local function rename_entry(e)
         local pos = load_pos(e.path)
         if pos then save_pos(to, pos) end
         forget_book(e.path)
-        toast("Umbenannt")
-      else toast("Nicht umbenannt: " .. tostring(err)) end
+        toast(T("Renamed", "Umbenannt"))
+      else toast(T("Not renamed: ", "Nicht umbenannt: ") .. tostring(err)) end
       refresh_list()
     end
     ctx:invalidate()
@@ -1080,25 +1081,25 @@ local function rename_entry(e)
 end
 
 local function show_info(e)
-  local typ = e.dir and (e.app and "App-Ordner" or "Ordner") or (e.ext ~= "" and (e.ext:upper() .. "-Datei") or "Datei")
-  local t = "Typ: " .. typ
-  if not e.dir then t = t .. "\nGröße: " .. human(e.size) .. " (" .. e.size .. " Bytes)" end
-  t = t .. "\nGeändert: " .. datum(e.mtime)
-  t = t .. "\nOrt: " .. parent(e.path)
+  local typ = e.dir and (e.app and T("App folder", "App-Ordner") or T("Folder", "Ordner")) or (e.ext ~= "" and (e.ext:upper() .. T(" file", "-Datei")) or T("File", "Datei"))
+  local t = T("Type: ", "Typ: ") .. typ
+  if not e.dir then t = t .. T("\nSize: ", "\nGröße: ") .. human(e.size) .. " (" .. e.size .. T(" bytes)", " Bytes)") end
+  t = t .. T("\nModified: ", "\nGeändert: ") .. datum(e.mtime)
+  t = t .. T("\nLocation: ", "\nOrt: ") .. parent(e.path)
   local pos = not e.dir and load_pos(e.path)
-  if pos and pos.pct then t = t .. "\nGelesen: " .. pos.pct .. " %" end
+  if pos and pos.pct then t = t .. T("\nRead: ", "\nGelesen: ") .. pos.pct .. " %" end
   overlay = { title = e.name, text = t, buttons = { { "OK", function() overlay = nil end, true } } }
   C:invalidate()
 end
 
 local function delete_many(items)
   overlay = {
-    title = #items == 1 and (items[1].dir and "Ordner löschen?" or "Datei löschen?") or (#items .. " Einträge löschen?"),
-    text = #items == 1 and (items[1].name .. (items[1].dir and "\nDer Ordner wird mit seinem ganzen Inhalt gelöscht." or "\n" .. human(items[1].size)))
-           or "Ordner werden mit ihrem ganzen Inhalt gelöscht.",
+    title = #items == 1 and (items[1].dir and T("Delete folder?", "Ordner löschen?") or T("Delete file?", "Datei löschen?")) or (#items .. T(" entries – delete?", " Einträge löschen?")),
+    text = #items == 1 and (items[1].name .. (items[1].dir and T("\nThe folder is deleted with everything in it.", "\nDer Ordner wird mit seinem ganzen Inhalt gelöscht.") or "\n" .. human(items[1].size)))
+           or T("Folders are deleted with everything in them.", "Ordner werden mit ihrem ganzen Inhalt gelöscht."),
     buttons = {
-      { "Abbrechen", function() overlay = nil end },
-      { "Löschen", function()
+      { T("Cancel", "Abbrechen"), function() overlay = nil end },
+      { T("Delete", "Löschen"), function()
           overlay = nil
           C.budget:extend(20000)
           local bad = 0
@@ -1106,7 +1107,7 @@ local function delete_many(items)
             local ok = remove_tree(e.path, 0)
             if ok then forget_book(e.path) else bad = bad + 1 end
           end
-          toast(bad == 0 and "Gelöscht" or (bad .. " nicht gelöscht"))
+          toast(bad == 0 and T("Deleted", "Gelöscht") or (bad .. T(" not deleted", " nicht gelöscht")))
           select_mode, selected = false, {}
           refresh_list()
         end, true },
@@ -1143,7 +1144,7 @@ local function do_pick()
   for _, e in ipairs(pick.items) do
     local to = join(pick.cwd, e.name)
     if to == e.path then
-      bad[#bad + 1] = e.name .. ": liegt schon hier"
+      bad[#bad + 1] = e.name .. T(": is already here", ": liegt schon hier")
     else
       local ok, err
       if pick.mode == "move" then ok, err = C.sd:rename(e.path, to) else ok, err = C.sd:copy(e.path, to) end
@@ -1157,15 +1158,15 @@ local function do_pick()
       else bad[#bad + 1] = e.name .. ": " .. tostring(err) end
     end
   end
-  local verb = pick.mode == "move" and "verschoben" or "kopiert"
+  local verb = pick.mode == "move" and T("moved", "verschoben") or T("copied", "kopiert")
   pick = nil
   select_mode, selected = false, {}
   view = "browse"
   refresh_list()
   if #bad > 0 then
-    overlay = { title = done .. " " .. verb .. ", " .. #bad .. " nicht", text = table.concat(bad, "\n"),
+    overlay = { title = done .. " " .. verb .. ", " .. #bad .. T(" failed", " nicht"), text = table.concat(bad, "\n"),
                 buttons = { { "OK", function() overlay = nil end, true } } }
-  else toast(done .. (done == 1 and " Eintrag " or " Einträge ") .. verb) end
+  else toast(done .. (done == 1 and T(" entry ", " Eintrag ") or T(" entries ", " Einträge ")) .. verb) end
   C:invalidate()
 end
 
@@ -1178,30 +1179,34 @@ end
 local function entry_menu(e)
   local items = {
     { "Info", function() show_info(e) end },
-    { "Umbenennen", function() overlay = nil; rename_entry(e) end },
-    { "Verschieben …", function() overlay = nil; start_pick("move", { e }) end },
-    { "Kopieren …", function() overlay = nil; start_pick("copy", { e }) end },
-    { "Auswählen (mehrere)", function() overlay = nil; select_mode = true; selected = { [e.path] = true }; C:invalidate() end },
-    { "Löschen", function() delete_many({ e }) end },
+    { T("Rename", "Umbenennen"), function() overlay = nil; rename_entry(e) end },
+    { T("Move …", "Verschieben …"), function() overlay = nil; start_pick("move", { e }) end },
+    { T("Copy …", "Kopieren …"), function() overlay = nil; start_pick("copy", { e }) end },
+    { T("Select (multiple)", "Auswählen (mehrere)"), function() overlay = nil; select_mode = true; selected = { [e.path] = true }; C:invalidate() end },
+    { T("Delete", "Löschen"), function() delete_many({ e }) end },
   }
   sheet(e.name, items)
 end
 
-local SORT_NAMES = { name = "Name", date = "Datum (neu zuerst)", size = "Größe (groß zuerst)" }
+local function SORT_NAME(k)
+  if k == "date" then return T("Date (newest first)", "Datum (neu zuerst)") end
+  if k == "size" then return T("Size (largest first)", "Größe (groß zuerst)") end
+  return "Name"
+end
 local function folder_menu()
   local sort = C.state.sort or "name"
   local nxt = sort == "name" and "date" or (sort == "date" and "size" or "name")
-  sheet(cwd == "/" and "SD-Karte" or basename(cwd), {
-    { "Neuer Ordner", function() overlay = nil; new_folder(cwd) end },
-    { "Sortieren: " .. SORT_NAMES[sort] .. " ›", function()
+  sheet(cwd == "/" and T("SD card", "SD-Karte") or basename(cwd), {
+    { T("New folder", "Neuer Ordner"), function() overlay = nil; new_folder(cwd) end },
+    { T("Sort: ", "Sortieren: ") .. SORT_NAME(sort) .. " ›", function()
         C.state.sort = nxt; C:save_state(); refresh_list(); folder_menu()
       end },
-    { "Mehrere auswählen", function() overlay = nil; select_mode = true; selected = {}; C:invalidate() end },
-    { "Dateien per WLAN", function()
+    { T("Select multiple", "Mehrere auswählen"), function() overlay = nil; select_mode = true; selected = {}; C:invalidate() end },
+    { T("Files over Wi-Fi", "Dateien per WLAN"), function()
         local ip = C.wifi and C.wifi.status() or {}
-        overlay = { title = "Dateien per WLAN",
-                    text = ip.ip and ("Im Browser öffnen:\nhttp://" .. ip.ip .. "/dateien\n\nDort hochladen, herunterladen, umbenennen, verschieben, löschen. Den QR-Code gibt es auf der Kachel „Dateien“ im Menü.")
-                         or "Die Sticky ist nicht im WLAN.",
+        overlay = { title = T("Files over Wi-Fi", "Dateien per WLAN"),
+                    text = ip.ip and (T("Open in your browser:\nhttp://", "Im Browser öffnen:\nhttp://") .. ip.ip .. T("/dateien\n\nUpload, download, rename, move and delete there. The QR code is on the “Files” tile in the menu.", "/dateien\n\nDort hochladen, herunterladen, umbenennen, verschieben, löschen. Den QR-Code gibt es auf der Kachel „Dateien“ im Menü."))
+                         or T("The Sticky is not connected to Wi-Fi.", "Die Sticky ist nicht im WLAN."),
                     buttons = { { "OK", function() overlay = nil end, true } } }
         C:invalidate()
       end },
@@ -1218,17 +1223,17 @@ local function install_package(e)
     local name = ok and type(m) == "table" and (m.display_name or m.app_id) or e.name
     local enc = ok and type(m) == "table" and m.dek_wrap_alg
     overlay = {
-      title = "Xteink-Paket",
-      text = name .. (enc and " ist für Xteink-Geräte verschlüsselt" or " ist ein Xteink-Paket") ..
-             " und lässt sich hier nicht entpacken.\nLege stattdessen den Quellordner der App (index.lua, manifest.json …) " ..
-             "als Ordner oder ZIP nach /apps.",
+      title = T("Xteink package", "Xteink-Paket"),
+      text = name .. (enc and T(" is encrypted for Xteink devices", " ist für Xteink-Geräte verschlüsselt") or T(" is an Xteink package", " ist ein Xteink-Paket")) ..
+             T(" and cannot be unpacked here.\nInstead, put the app’s source folder (index.lua, manifest.json …) ", " und lässt sich hier nicht entpacken.\nLege stattdessen den Quellordner der App (index.lua, manifest.json …) ") ..
+             T("into /apps as a folder or ZIP.", "als Ordner oder ZIP nach /apps."),
       buttons = { { "OK", function() overlay = nil end, true } },
     }
     C:invalidate()
     return
   end
   local z, err = C.sd:zip(e.path)
-  if not z then toast("Kein Archiv: " .. tostring(err)); return end
+  if not z then toast(T("Not an archive: ", "Kein Archiv: ") .. tostring(err)); return end
   local prefix, app_id
   -- InkApp-Paket: manifest.json (entry, app_id) – sonst irgendwo eine index.lua
   for _, it in ipairs(z:list()) do
@@ -1250,7 +1255,7 @@ local function install_package(e)
     end
   end
   if not prefix then
-    overlay = { title = "Keine App gefunden", text = e.name .. "\nIm Archiv fehlt manifest.json mit Startdatei oder eine index.lua.",
+    overlay = { title = T("No app found", "Keine App gefunden"), text = e.name .. T("\nThe archive has no manifest.json with an entry file and no index.lua.", "\nIm Archiv fehlt manifest.json mit Startdatei oder eine index.lua."),
                 buttons = { { "OK", function() overlay = nil end, true } } }
     C:invalidate()
     return
@@ -1266,19 +1271,19 @@ local function install_package(e)
         local target = dest .. "/" .. rel
         C.sd:mkdir(parent(target))
         local data, rerr = z:read(it)
-        if not data then toast("Fehler bei " .. rel .. ": " .. tostring(rerr)); return end
+        if not data then toast(T("Error at ", "Fehler bei ") .. rel .. ": " .. tostring(rerr)); return end
         local ok, werr = C.sd:write(target, data)
-        if not ok then toast("Schreibfehler: " .. tostring(werr)); return end
+        if not ok then toast(T("Write error: ", "Schreibfehler: ") .. tostring(werr)); return end
         files = files + 1
       end
     end
   end
   overlay = {
-    title = "App installiert",
-    text = name .. " liegt jetzt in /apps (" .. files .. " Dateien) und steht auch in der App-Liste.",
+    title = T("App installed", "App installiert"),
+    text = name .. T(" is now in /apps (", " liegt jetzt in /apps (") .. files .. T(" files) and is listed in the app list.", " Dateien) und steht auch in der App-Liste."),
     buttons = {
-      { "Später", function() overlay = nil; refresh_list() end },
-      { "Starten", function() overlay = nil; C:launch(dest) end, true },
+      { T("Later", "Später"), function() overlay = nil; refresh_list() end },
+      { T("Start", "Starten"), function() overlay = nil; C:launch(dest) end, true },
     },
   }
   C:invalidate()
@@ -1327,7 +1332,7 @@ local function open_image(path)
 end
 
 local function step_pic(d)
-  if #pic_list < 2 then toast(#pic_list == 1 and "Nur dieses Bild im Ordner" or "Keine Bilder"); return end
+  if #pic_list < 2 then toast(#pic_list == 1 and T("Only this image in the folder", "Nur dieses Bild im Ordner") or T("No images", "Keine Bilder")); return end
   pic_idx = (pic_idx - 1 + d) % #pic_list + 1
   open_image(pic_list[pic_idx])
 end
@@ -1343,10 +1348,10 @@ local function open_entry(e)
   if e.dir then
     if e.app then
       overlay = {
-        title = e.name, text = "Lua-App auf der SD-Karte",
+        title = e.name, text = T("Lua app on the SD card", "Lua-App auf der SD-Karte"),
         buttons = {
-          { "Ordner öffnen", function() overlay = nil; go(e.path) end },
-          { "Starten", function() overlay = nil; C:launch(e.path) end, true },
+          { T("Open folder", "Ordner öffnen"), function() overlay = nil; go(e.path) end },
+          { T("Start", "Starten"), function() overlay = nil; C:launch(e.path) end, true },
         },
       }
       C:invalidate()
@@ -1361,16 +1366,16 @@ local function open_entry(e)
   elseif SUPPORTED_TEXT[x] then open_book(e.path, e.size, "text")
   elseif x == "zip" or x == "xtapp" or x == "inkapp" then
     overlay = {
-      title = "App installieren?", text = e.name .. " (" .. human(e.size) .. ")\nwird nach /apps entpackt.",
+      title = T("Install app?", "App installieren?"), text = e.name .. " (" .. human(e.size) .. T(")\nwill be unpacked to /apps.", ")\nwird nach /apps entpackt."),
       buttons = {
-        { "Abbrechen", function() overlay = nil end },
-        { "Installieren", function() overlay = nil; install_package(e) end, true },
+        { T("Cancel", "Abbrechen"), function() overlay = nil end },
+        { T("Install", "Installieren"), function() overlay = nil; install_package(e) end, true },
       },
     }
     C:invalidate()
   else
-    overlay = { title = e.name, text = human(e.size) .. "\nDiesen Dateityp kann die Sticky nicht öffnen.",
-                buttons = { { "Löschen", function() ask_delete(e) end }, { "OK", function() overlay = nil end, true } } }
+    overlay = { title = e.name, text = human(e.size) .. T("\nThe Sticky cannot open this file type.", "\nDiesen Dateityp kann die Sticky nicht öffnen."),
+                buttons = { { T("Delete", "Löschen"), function() ask_delete(e) end }, { "OK", function() overlay = nil end, true } } }
     C:invalidate()
   end
 end
@@ -1460,11 +1465,11 @@ end
 
 local function draw_browse(g)
   local ok, status = C.sd:status(false)
-  header(g, cwd == "/" and "SD-Karte" or basename(cwd), cwd ~= "/" and function() go(parent(cwd)) end or nil, nil)
+  header(g, cwd == "/" and T("SD card", "SD-Karte") or basename(cwd), cwd ~= "/" and function() go(parent(cwd)) end or nil, nil)
   do
     local bw = 130
     g:rect(W - bw - 8, 8, bw, 40, { radius = 10, fill = 0 })
-    g:text(W - bw - 8, 8, bw, 40, "Regal ›", { font = F(19, true), align = "center", valign = "middle", color = 15 })
+    g:text(W - bw - 8, 8, bw, 40, T("Shelf ›", "Regal ›"), { font = F(19, true), align = "center", valign = "middle", color = 15 })
     zone(W - bw - 12, 0, bw + 12, 56, function() view = "shelf"; shelf_books = nil; C:invalidate("full") end)
     -- „⋯“: Ordner-Menü (neuer Ordner, sortieren, auswählen)
     local mx = W - bw - 8 - 64
@@ -1473,14 +1478,14 @@ local function draw_browse(g)
     zone(mx - 4, 0, 64, 56, folder_menu)
   end
   if list_err then
-    g:text(24, 90, W - 48, 200, "Ordner nicht lesbar: " .. tostring(list_err), { font = F(22), wrap = true })
+    g:text(24, 90, W - 48, 200, T("Folder not readable: ", "Ordner nicht lesbar: ") .. tostring(list_err), { font = F(22), wrap = true })
     return
   end
   local per, rh = rows_per_page()
   local pages = math.max(1, math.ceil(#entries / per))
   bpage = math.max(1, math.min(bpage, pages))
   if #entries == 0 then
-    g:text(24, 90, W - 48, 120, "Dieser Ordner ist leer.\nBücher (.epub, .txt) einfach auf die Karte kopieren, Apps nach /apps.",
+    g:text(24, 90, W - 48, 120, T("This folder is empty.\nJust copy books (.epub, .txt) onto the card, apps into /apps.", "Dieser Ordner ist leer.\nBücher (.epub, .txt) einfach auf die Karte kopieren, Apps nach /apps."),
            { font = F(22), wrap = true })
   end
   local y = 60
@@ -1492,13 +1497,13 @@ local function draw_browse(g)
     local tx = 20 + s + 18
     local tw = W - tx - 16 - (select_mode and 50 or 0)
     local sub
-    if k == "app" then sub = "App · antippen zum Starten"
-    elseif k == "dir" then sub = "Ordner" .. ((C.state.sort == "date" and e.mtime and e.mtime > 0) and (" · " .. datum(e.mtime)) or "")
+    if k == "app" then sub = T("App · tap to start", "App · antippen zum Starten")
+    elseif k == "dir" then sub = T("Folder", "Ordner") .. ((C.state.sort == "date" and e.mtime and e.mtime > 0) and (" · " .. datum(e.mtime)) or "")
     elseif k == "book" or k == "text" then
       local pos = load_pos(e.path)
-      sub = human(e.size) .. (pos and pos.pct and (" · gelesen " .. pos.pct .. " %") or "")
-    elseif k == "image" then sub = human(e.size) .. " · Bild"
-    elseif k == "zip" then sub = human(e.size) .. " · App-Paket?"
+      sub = human(e.size) .. (pos and pos.pct and (T(" · read ", " · gelesen ") .. pos.pct .. " %") or "")
+    elseif k == "image" then sub = human(e.size) .. T(" · image", " · Bild")
+    elseif k == "zip" then sub = human(e.size) .. T(" · app package?", " · App-Paket?")
     else sub = human(e.size) end
     if k ~= "dir" and k ~= "app" and C.state.sort == "date" and e.mtime and e.mtime > 0 then sub = sub .. " · " .. datum(e.mtime) end
     g:text(tx, y + 8, tw, 30, e.name, { font = F(22, k == "dir" or k == "app") })
@@ -1525,35 +1530,35 @@ local function draw_browse(g)
   if select_mode then
     local sel = selected_items()
     local n = #sel
-    local labels = { { "Fertig", function() select_mode, selected = false, {}; C:invalidate() end, false },
-                     { "Verschieben", function() if n > 0 then start_pick("move", sel) end end, n > 0 },
-                     { "Kopieren", function() if n > 0 then start_pick("copy", sel) end end, false },
-                     { "Löschen", function() if n > 0 then delete_many(sel) end end, false } }
+    local labels = { { T("Done", "Fertig"), function() select_mode, selected = false, {}; C:invalidate() end, false },
+                     { T("Move", "Verschieben"), function() if n > 0 then start_pick("move", sel) end end, n > 0 },
+                     { T("Copy", "Kopieren"), function() if n > 0 then start_pick("copy", sel) end end, false },
+                     { T("Delete", "Löschen"), function() if n > 0 then delete_many(sel) end end, false } }
     local bw2 = (W - 24 - 3 * 8) // 4
     for i, b in ipairs(labels) do
       button(g, 12 + (i - 1) * (bw2 + 8), fy + 4, bw2, 46, b[1], b[2], b[3], "sel" .. i)
     end
-    g:text(12, fy - 30, W - 24, 24, n .. " ausgewählt · Einträge antippen", { font = F(15, true), align = "right" })
+    g:text(12, fy - 30, W - 24, 24, n .. T(" selected · tap entries", " ausgewählt · Einträge antippen"), { font = F(15, true), align = "right" })
     return
   end
   local bw = 150
-  if bpage > 1 then button(g, 12, fy + 4, bw, 46, "‹ zurück", function() bpage = bpage - 1; focus = (bpage - 1) * per + 1; C:invalidate() end, false, "prev") end
-  if bpage < pages then button(g, W - bw - 12, fy + 4, bw, 46, "weiter ›", function() bpage = bpage + 1; focus = (bpage - 1) * per + 1; C:invalidate() end, false, "next") end
-  local info = #entries == 1 and "1 Eintrag" or (#entries .. " Einträge")
-  if pages > 1 then info = info .. " · Seite " .. bpage .. "/" .. pages end
+  if bpage > 1 then button(g, 12, fy + 4, bw, 46, T("‹ back", "‹ zurück"), function() bpage = bpage - 1; focus = (bpage - 1) * per + 1; C:invalidate() end, false, "prev") end
+  if bpage < pages then button(g, W - bw - 12, fy + 4, bw, 46, T("next ›", "weiter ›"), function() bpage = bpage + 1; focus = (bpage - 1) * per + 1; C:invalidate() end, false, "next") end
+  local info = #entries == 1 and T("1 entry", "1 Eintrag") or (#entries .. T(" entries", " Einträge"))
+  if pages > 1 then info = info .. T(" · page ", " · Seite ") .. bpage .. "/" .. pages end
   if ok and status then info = info .. " · " .. status end
   g:text(bw + 24, fy, W - 2 * bw - 48, 56, info, { font = F(17), align = "center", valign = "middle" })
 end
 
 local function draw_nocard(g)
-  header(g, "SD-Karte", nil, nil)
+  header(g, T("SD card", "SD-Karte"), nil, nil)
   local cy = H // 2 - 110
   icon(g, "file", W // 2 - 36, cy, 72)
-  g:text(0, cy + 90, W, 40, "Keine SD-Karte bereit", { font = F(28, true), align = "center" })
-  g:text(30, cy + 130, W - 60, 90, tostring(list_err or "") .. "\nKarte (FAT32-formatiert) einstecken und erneut versuchen.",
+  g:text(0, cy + 90, W, 40, T("No SD card ready", "Keine SD-Karte bereit"), { font = F(28, true), align = "center" })
+  g:text(30, cy + 130, W - 60, 90, tostring(list_err or "") .. T("\nInsert a card (FAT32 formatted) and try again.", "\nKarte (FAT32-formatiert) einstecken und erneut versuchen."),
          { font = F(19), align = "center", wrap = true })
-  button(g, W // 2 - 130, cy + 200, 260, 56, "Erneut versuchen", function()
-    if check_card(true) then toast("Karte gefunden") end
+  button(g, W // 2 - 130, cy + 200, 260, 56, T("Try again", "Erneut versuchen"), function()
+    if check_card(true) then toast(T("Card found", "Karte gefunden")) end
     C:invalidate()
   end, true, 1)
 end
@@ -1595,7 +1600,7 @@ local function toggle_mark()
        and (not nx or m.pi < nx.pi or (m.pi == nx.pi and m.off < nx.off)) then
       table.remove(list, i)
       marks_save(list)
-      toast("Lesezeichen entfernt")
+      toast(T("Bookmark removed", "Lesezeichen entfernt"))
       return
     end
   end
@@ -1604,7 +1609,7 @@ local function toggle_mark()
                       k = book.chapters[chap.idx].title }
   table.sort(list, function(a, b) if a.c ~= b.c then return a.c < b.c end if a.pi ~= b.pi then return a.pi < b.pi end return a.off < b.off end)
   marks_save(list)
-  toast("Lesezeichen gesetzt")
+  toast(T("Bookmark set", "Lesezeichen gesetzt"))
 end
 
 -- ---------- Gehe zu Prozent
@@ -1624,8 +1629,8 @@ local function goto_pct(p)
 end
 local function ask_goto()
   overlay = nil
-  C.input:text({ title = "Gehe zu Prozent (0–100)", mode = "sym", max_bytes = 3, ok_label = "Gehe zu",
-                 hint = "jetzt bei " .. book_pct(chap.idx, cur_page, #chap.pages) .. " %" }, function(ctx, t)
+  C.input:text({ title = T("Go to percent (0–100)", "Gehe zu Prozent (0–100)"), mode = "sym", max_bytes = 3, ok_label = T("Go to", "Gehe zu"),
+                 hint = T("now at ", "jetzt bei ") .. book_pct(chap.idx, cur_page, #chap.pages) .. " %" }, function(ctx, t)
     local p = tonumber(t or "")
     if p then goto_pct(p) end
     ctx:invalidate("full")
@@ -1675,12 +1680,12 @@ function show_notes()
   local parts = {}
   for i, nt in ipairs(pg.notes) do
     if i > 4 then parts[#parts + 1] = "…"; break end
-    local t = note_text(nt.href) or "(Fußnote nicht gefunden)"
+    local t = note_text(nt.href) or T("(footnote not found)", "(Fußnote nicht gefunden)")
     local lab = nt.label:gsub("[%[%]]", "")
     t = t:gsub("^%s*%[?" .. lab:gsub("%p", "%%%0") .. "%]?[%.%)]?%s+", "")
     parts[#parts + 1] = "[" .. lab .. "] " .. t
   end
-  overlay = { title = #pg.notes == 1 and "Fußnote" or "Fußnoten", text = table.concat(parts, "\n\n"),
+  overlay = { title = #pg.notes == 1 and T("Footnote", "Fußnote") or T("Footnotes", "Fußnoten"), text = table.concat(parts, "\n\n"),
               buttons = { { "OK", function() overlay = nil end, true } } }
   C:invalidate()
 end
@@ -1709,7 +1714,7 @@ local function draw_read(g)
       if page_img.layer then
         g:image(page_img.layer, x0 + (width - page_img.layer.w) // 2, top + (height - page_img.layer.h) // 2)
       else
-        g:text(x0, top + height // 2 - 30, width, 60, "Bild lässt sich nicht anzeigen\n" .. basename(pg.img) .. " · " .. tostring(page_img.err),
+        g:text(x0, top + height // 2 - 30, width, 60, T("Image cannot be shown\n", "Bild lässt sich nicht anzeigen\n") .. basename(pg.img) .. " · " .. tostring(page_img.err),
                { font = F(17), align = "center", wrap = true })
       end
     end
@@ -1724,10 +1729,10 @@ local function draw_read(g)
     local n = #book.chapters
     local pct = book_pct(chap.idx, cur_page, #chap.pages)
     if chap.idx == n and cur_page == #chap.pages then pct = 100 end
-    local left = pct .. " %  ·  " .. (book.kind == "epub" and "Kap. " or "Teil ") .. chap.idx .. "/" .. n
+    local left = pct .. " %  ·  " .. (book.kind == "epub" and T("Ch. ", "Kap. ") or T("Part ", "Teil ")) .. chap.idx .. "/" .. n
     local rest = #chap.pages - cur_page
-    local right = "S. " .. cur_page .. "/" .. #chap.pages .. (rest > 0 and ("  ·  noch " .. rest) or "  ·  Kapitelende")
-    if pg.notes and #pg.notes > 0 then left = left .. "  ·  Fußnoten: lang drücken" end
+    local right = T("p. ", "S. ") .. cur_page .. "/" .. #chap.pages .. (rest > 0 and (C.i18n.locale == "de" and ("  ·  noch " .. rest) or ("  ·  " .. rest .. " left")) or T("  ·  end of chapter", "  ·  Kapitelende"))
+    if pg.notes and #pg.notes > 0 then left = left .. T("  ·  footnotes: long press", "  ·  Fußnoten: lang drücken") end
     g:text(x0, H - 32, width, 24, left, { font = fs })
     g:text(x0, H - 32, width, 24, right, { font = fs, align = "right" })
     -- Fortschrittsbalken mit Kapitelmarken
@@ -1755,12 +1760,12 @@ local function draw_image(g)
     C:after(30, load_pic_now)
   end
   if not pic or pic.loading or pic_pending then
-    g:text(0, H // 2 - 40, W, 30, "Lade Bild …", { font = F(24, true), align = "center" })
+    g:text(0, H // 2 - 40, W, 30, T("Loading image …", "Lade Bild …"), { font = F(24, true), align = "center" })
     g:text(20, H // 2, W - 40, 30, pic and pic.name or "", { font = F(17), align = "center" })
   elseif pic.layer then
     g:image(pic.layer, (W - pic.w) // 2, (H - pic.h) // 2)
   else
-    g:text(30, H // 2 - 60, W - 60, 30, "Bild lässt sich nicht anzeigen", { font = F(24, true), align = "center" })
+    g:text(30, H // 2 - 60, W - 60, 30, T("Image cannot be shown", "Bild lässt sich nicht anzeigen"), { font = F(24, true), align = "center" })
     g:text(30, H // 2 - 20, W - 60, 90, pic.name .. "\n" .. tostring(pic_err), { font = F(19), align = "center", wrap = true })
   end
   if pic_info and pic then
@@ -1775,7 +1780,7 @@ local function draw_image(g)
     local fl = C.state.pic_fill == true
     local bw = 220
     g:rect((W - bw) // 2, H - 64, bw, 48, { radius = 12, fill = 15 })
-    g:text((W - bw) // 2, H - 64, bw, 48, fl and "Ganzes Bild" or "Display füllen", { font = F(20, true), align = "center", valign = "middle", color = 0 })
+    g:text((W - bw) // 2, H - 64, bw, 48, fl and T("Whole image", "Ganzes Bild") or T("Fill display", "Display füllen"), { font = F(20, true), align = "center", valign = "middle", color = 0 })
   end
   zone(0, 0, W // 3, H, function() step_pic(-1) end)
   zone(W - W // 3, 0, W // 3, H, function() step_pic(1) end)
@@ -1798,12 +1803,12 @@ local function draw_image(g)
 end
 
 local function draw_toc(g)
-  header(g, "Inhalt", function() view = "read"; C:invalidate() end, nil)
+  header(g, T("Contents", "Inhalt"), function() view = "read"; C:invalidate() end, nil)
   local list = book.toc
   if #list == 0 then
     list = {}
     for i, c in ipairs(book.chapters) do
-      list[i] = { title = c.title or ((book.kind == "epub" and "Kapitel " or "Teil ") .. i), idx = i }
+      list[i] = { title = c.title or ((book.kind == "epub" and T("Chapter ", "Kapitel ") or T("Part ", "Teil ")) .. i), idx = i }
     end
   end
   local rh = 56
@@ -1826,9 +1831,9 @@ local function draw_toc(g)
     y = y + rh
   end
   local fy = H - 58
-  if toc_page > 1 then button(g, 12, fy + 4, 150, 46, "‹ zurück", function() toc_page = toc_page - 1; C:invalidate() end, false, "prev") end
-  if toc_page < pages then button(g, W - 162, fy + 4, 150, 46, "weiter ›", function() toc_page = toc_page + 1; C:invalidate() end, false, "next") end
-  g:text(170, fy, W - 340, 56, "Seite " .. toc_page .. "/" .. pages, { font = F(17), align = "center", valign = "middle" })
+  if toc_page > 1 then button(g, 12, fy + 4, 150, 46, T("‹ back", "‹ zurück"), function() toc_page = toc_page - 1; C:invalidate() end, false, "prev") end
+  if toc_page < pages then button(g, W - 162, fy + 4, 150, 46, T("next ›", "weiter ›"), function() toc_page = toc_page + 1; C:invalidate() end, false, "next") end
+  g:text(170, fy, W - 340, 56, T("Page ", "Seite ") .. toc_page .. "/" .. pages, { font = F(17), align = "center", valign = "middle" })
 end
 
 -- ------------------------------------------------------------------ Bücherregal
@@ -1960,17 +1965,17 @@ end
 
 local function draw_shelf(g)
   if not shelf_books then scan_books() end
-  header(g, "Bücherregal", nil, nil)
+  header(g, T("Bookshelf", "Bücherregal"), nil, nil)
   local bw = 150
   g:rect(W - bw - 8, 8, bw, 40, { radius = 10, fill = 0 })
-  g:text(W - bw - 8, 8, bw, 40, "Dateien ›", { font = F(19, true), align = "center", valign = "middle", color = 15 })
+  g:text(W - bw - 8, 8, bw, 40, T("Files ›", "Dateien ›"), { font = F(19, true), align = "center", valign = "middle", color = 15 })
   zone(W - bw - 12, 0, bw + 12, 56, function() view = "browse"; refresh_list(); C:invalidate("full") end)
   local cols, rows, cell_w, cell_h = shelf_grid()
   local per = cols * rows
   local pages = math.max(1, math.ceil(#shelf_books / per))
   shelf_page = math.max(1, math.min(shelf_page, pages))
   if #shelf_books == 0 then
-    g:text(30, 100, W - 60, 160, "Noch keine Bücher gefunden.\nEPUB-Dateien einfach auf die SD-Karte kopieren – direkt oder in einen Ordner wie /buecher.",
+    g:text(30, 100, W - 60, 160, T("No books found yet.\nJust copy EPUB files onto the SD card – directly or into a folder like /books.", "Noch keine Bücher gefunden.\nEPUB-Dateien einfach auf die SD-Karte kopieren – direkt oder in einen Ordner wie /buecher."),
            { font = F(22), wrap = true, align = "center" })
   end
   local missing = false
@@ -2007,10 +2012,10 @@ local function draw_shelf(g)
   end
   local fy = H - 58
   g:line(0, fy - 4, W, fy - 4, { color = 15 })
-  if shelf_page > 1 then button(g, 12, fy + 4, 150, 46, "‹ zurück", function() shelf_page = shelf_page - 1; release_covers(); C:invalidate() end, false, "prev") end
-  if shelf_page < pages then button(g, W - 162, fy + 4, 150, 46, "weiter ›", function() shelf_page = shelf_page + 1; release_covers(); C:invalidate() end, false, "next") end
-  local info = #shelf_books == 1 and "1 Buch" or (#shelf_books .. " Bücher")
-  if pages > 1 then info = info .. " · Seite " .. shelf_page .. "/" .. pages end
+  if shelf_page > 1 then button(g, 12, fy + 4, 150, 46, T("‹ back", "‹ zurück"), function() shelf_page = shelf_page - 1; release_covers(); C:invalidate() end, false, "prev") end
+  if shelf_page < pages then button(g, W - 162, fy + 4, 150, 46, T("next ›", "weiter ›"), function() shelf_page = shelf_page + 1; release_covers(); C:invalidate() end, false, "next") end
+  local info = #shelf_books == 1 and T("1 book", "1 Buch") or (#shelf_books .. T(" books", " Bücher"))
+  if pages > 1 then info = info .. T(" · page ", " · Seite ") .. shelf_page .. "/" .. pages end
   g:text(170, fy, W - 340, 56, info, { font = F(17), align = "center", valign = "middle" })
   if missing and not cover_busy then
     cover_busy = true
@@ -2052,7 +2057,7 @@ local function draw_sheet(g)
   g:text(px + 24, py + 18, pw - 48, 34, o.title, { font = F(24, true) })
   local y = py + 66
   for i, it in ipairs(o.items) do
-    local danger = it[1] == "Löschen"
+    local danger = it[1] == T("Delete", "Löschen")
     button(g, px + 24, y, pw - 48, rh, it[1], function() it[2]() end, danger, i)
     y = y + rh + 8
   end
@@ -2060,17 +2065,17 @@ local function draw_sheet(g)
 end
 
 local function draw_pick(g)
-  local verb = pick.mode == "move" and "verschieben" or "kopieren"
-  local was = #pick.items == 1 and ("„" .. pick.items[1].name .. "“") or (#pick.items .. " Einträge")
-  header(g, "Ziel: " .. (pick.cwd == "/" and "SD-Karte" or basename(pick.cwd)),
+  local verb = pick.mode == "move" and T("move", "verschieben") or T("copy", "kopieren")
+  local was = #pick.items == 1 and ("„" .. pick.items[1].name .. "“") or (#pick.items .. T(" entries", " Einträge"))
+  header(g, T("Target: ", "Ziel: ") .. (pick.cwd == "/" and T("SD card", "SD-Karte") or basename(pick.cwd)),
          pick.cwd ~= "/" and function() pick.cwd = parent(pick.cwd); pick.page = 1; refresh_pick(); C:invalidate() end or nil, nil)
-  g:text(16, 62, W - 32, 26, was .. " " .. verb .. " nach " .. pick.cwd, { font = F(17, true) })
+  g:text(16, 62, W - 32, 26, (C.i18n.locale == "de") and (was .. " " .. verb .. " nach " .. pick.cwd) or (verb:sub(1, 1):upper() .. verb:sub(2) .. " " .. was .. " to " .. pick.cwd), { font = F(17, true) })
   local rh = 58
   local top = 92
   local per = math.max(1, (H - top - 70) // rh)
   local pages = math.max(1, math.ceil(#pick_dirs / per))
   pick.page = math.max(1, math.min(pick.page, pages))
-  if #pick_dirs == 0 then g:text(24, top + 10, W - 48, 30, "keine Unterordner", { font = F(19) }) end
+  if #pick_dirs == 0 then g:text(24, top + 10, W - 48, 30, T("no subfolders", "keine Unterordner"), { font = F(19) }) end
   local y = top
   for i = (pick.page - 1) * per + 1, math.min(#pick_dirs, pick.page * per) do
     local d = pick_dirs[i]
@@ -2082,9 +2087,9 @@ local function draw_pick(g)
   end
   local fy = H - 62
   local bw = (W - 24 - 2 * 8) // 3
-  button(g, 12, fy, bw, 52, "Abbrechen", function() pick = nil; view = "browse"; C:invalidate() end, false, "p1")
-  button(g, 12 + bw + 8, fy, bw, 52, "+ Ordner", function() new_folder(pick.cwd, refresh_pick) end, false, "p2")
-  button(g, 12 + 2 * (bw + 8), fy, bw, 52, pick.mode == "move" and "Hierher" or "Hierher kopieren", do_pick, true, "p3")
+  button(g, 12, fy, bw, 52, T("Cancel", "Abbrechen"), function() pick = nil; view = "browse"; C:invalidate() end, false, "p1")
+  button(g, 12 + bw + 8, fy, bw, 52, T("+ Folder", "+ Ordner"), function() new_folder(pick.cwd, refresh_pick) end, false, "p2")
+  button(g, 12 + 2 * (bw + 8), fy, bw, 52, pick.mode == "move" and T("Move here", "Hierher") or T("Copy here", "Hierher kopieren"), do_pick, true, "p3")
 end
 
 local function cycle(key, n, def)
@@ -2099,7 +2104,7 @@ local function draw_menu(g)
   local h = 92 + rows * (bh + 10) + 6
   local px, py, pw = panel(g, h)
   g:text(px + 24, py + 16, pw - 48, 30, book.title, { font = F(24, true) })
-  local sub = (book.author ~= "" and (book.author .. "  ·  ") or "") .. book_pct(chap.idx, cur_page, #chap.pages) .. " % gelesen  ·  " .. (SIZES[C.state.fs or 2] or 23) .. " px"
+  local sub = (book.author ~= "" and (book.author .. "  ·  ") or "") .. book_pct(chap.idx, cur_page, #chap.pages) .. T(" % read  ·  ", " % gelesen  ·  ") .. (SIZES[C.state.fs or 2] or 23) .. " px"
   g:text(px + 24, py + 48, pw - 48, 24, sub, { font = F(17) })
   local fid = 0
   local function row(r, items)
@@ -2114,9 +2119,9 @@ local function draw_menu(g)
   local fam = C.state.ff or "lexend"
   local LHN = { "eng", "normal", "weit" }
   local MGN = { "schmal", "normal", "breit" }
-  row(1, { { "Inhalt", function() overlay = nil; view = "toc"; toc_page = 1; focus = 1 end },
-           { "Lesezeichen", function() overlay = nil; view = "marks"; focus = 1 end },
-           { "Gehe zu %", ask_goto } })
+  row(1, { { T("Contents", "Inhalt"), function() overlay = nil; view = "toc"; toc_page = 1; focus = 1 end },
+           { T("Bookmarks", "Lesezeichen"), function() overlay = nil; view = "marks"; focus = 1 end },
+           { T("Go to %", "Gehe zu %"), ask_goto } })
   row(2, { { "A −", function()
              local fs = C.state.fs or 2
              if fs > 1 then C.state.fs = fs - 1; relayout(); remember(true); C:save_state() end
@@ -2129,37 +2134,37 @@ local function draw_menu(g)
              C.state.ff = fam == "lexend" and "literata" or "lexend"
              relayout(); remember(true); C:save_state()
            end } })
-  row(3, { { (W < H and "Zeile " or "Abstand ") .. LHN[C.state.lh or 2], function() cycle("lh", 3, 2) end },
-           { "Rand " .. MGN[C.state.mg or 2], function() cycle("mg", 3, 2) end },
-           { rs("js", true) and "Blocksatz" or "Flattersatz", function() C.state.js = not rs("js", true); relayout(); remember(true); C:save_state() end } })
-  row(4, { { rs("hy", true) and "Trennung an" or "Trennung aus", function() C.state.hy = not rs("hy", true); relayout(); remember(true); C:save_state() end },
-           { page_marked() and "Zeichen weg" or "Zeichen +", function() toggle_mark() end },
-           { "Schließen", function() close_book() end } })
-  row(5, { { "Weiterlesen", function() overlay = nil end, true } })
+  row(3, { { (W < H and T("Line ", "Zeile ") or T("Spacing ", "Abstand ")) .. LHN[C.state.lh or 2], function() cycle("lh", 3, 2) end },
+           { T("Margin ", "Rand ") .. MGN[C.state.mg or 2], function() cycle("mg", 3, 2) end },
+           { rs("js", true) and T("Justified", "Blocksatz") or T("Ragged", "Flattersatz"), function() C.state.js = not rs("js", true); relayout(); remember(true); C:save_state() end } })
+  row(4, { { rs("hy", true) and T("Hyphens on", "Trennung an") or T("Hyphens off", "Trennung aus"), function() C.state.hy = not rs("hy", true); relayout(); remember(true); C:save_state() end },
+           { page_marked() and T("Remove mark", "Zeichen weg") or T("Mark +", "Zeichen +"), function() toggle_mark() end },
+           { T("Close", "Schließen"), function() close_book() end } })
+  row(5, { { T("Continue reading", "Weiterlesen"), function() overlay = nil end, true } })
 end
 
 -- Lesezeichen-Liste
 local marks_page = 1
 local function draw_marks(g)
-  header(g, "Lesezeichen", function() view = "read"; C:invalidate() end, nil)
+  header(g, T("Bookmarks", "Lesezeichen"), function() view = "read"; C:invalidate() end, nil)
   local list = marks_load()
   local rh = 70
   local per = math.max(1, (H - 56 - 64) // rh)
   local pages = math.max(1, math.ceil(#list / per))
   marks_page = math.max(1, math.min(marks_page, pages))
   if #list == 0 then
-    g:text(24, 90, W - 48, 120, "Noch keine Lesezeichen.\nIm Lesemenü (Mitte antippen) mit „Zeichen +“ setzen.", { font = F(22), wrap = true })
+    g:text(24, 90, W - 48, 120, T("No bookmarks yet.\nSet one in the reading menu (tap the middle) with “Mark +”.", "Noch keine Lesezeichen.\nIm Lesemenü (Mitte antippen) mit „Zeichen +“ setzen."), { font = F(22), wrap = true })
   end
   local y = 60
   for i = (marks_page - 1) * per + 1, math.min(#list, marks_page * per) do
     local m = list[i]
     g:text(24, y + 6, W - 48, 30, m.t or "", { font = F(20, true) })
-    g:text(24, y + 38, W - 48, 24, (m.pct or 0) .. " %  ·  " .. (m.k or ("Kapitel " .. m.c)) .. "  ·  lang drücken: löschen", { font = F(15) })
+    g:text(24, y + 38, W - 48, 24, (m.pct or 0) .. " %  ·  " .. (m.k or (T("Chapter ", "Kapitel ") .. m.c)) .. T("  ·  long press: delete", "  ·  lang drücken: löschen"), { font = F(15) })
     g:line(24, y + rh - 1, W - 24, y + rh - 1, { color = 15 })
     if keymode and overlay == nil and focus == i then g:rect(6, y + 2, W - 12, rh - 4, { radius = 10, color = 15, line_width = 3 }) end
     zone(0, y, W, rh, function(long)
       if long then
-        table.remove(list, i); marks_save(list); toast("Lesezeichen gelöscht"); C:invalidate()
+        table.remove(list, i); marks_save(list); toast(T("Bookmark deleted", "Lesezeichen gelöscht")); C:invalidate()
       else
         view = "read"
         load_chapter(m.c, { pi = m.pi, off = m.off }, 1)
@@ -2170,8 +2175,8 @@ local function draw_marks(g)
     y = y + rh
   end
   local fy = H - 58
-  if marks_page > 1 then button(g, 12, fy + 4, 150, 46, "‹ zurück", function() marks_page = marks_page - 1; C:invalidate() end, false, "prev") end
-  if marks_page < pages then button(g, W - 162, fy + 4, 150, 46, "weiter ›", function() marks_page = marks_page + 1; C:invalidate() end, false, "next") end
+  if marks_page > 1 then button(g, 12, fy + 4, 150, 46, T("‹ back", "‹ zurück"), function() marks_page = marks_page - 1; C:invalidate() end, false, "prev") end
+  if marks_page < pages then button(g, W - 162, fy + 4, 150, 46, T("next ›", "weiter ›"), function() marks_page = marks_page + 1; C:invalidate() end, false, "next") end
 end
 
 function on_draw(ctx, g)
@@ -2372,7 +2377,7 @@ watch = function()
       if not C.sd:exists(cwd) then cwd = "/" end
       bpage, focus = 1, 1
       refresh_list()
-      toast("SD-Karte erkannt")
+      toast(T("SD card detected", "SD-Karte erkannt"))
     end
   else
     if view == "read" or view == "toc" then remember(true) end
