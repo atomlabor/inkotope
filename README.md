@@ -8,6 +8,8 @@ the SD card without reflashing.
 
 The interface is English by default; German can be selected on the device.
 
+How it came about: **[Inkotope OS in the Atomlabor Blog](https://blog.atomlabor.de/2026/12/inkotope-os-reterminal-sticky.html)** (German).
+
 *Deutsch: siehe [unten](#deutsch).*
 
 ## Features
@@ -132,6 +134,8 @@ Inkotope is released under the [MIT License](LICENSE). Third-party components an
 
 **Inkotope** ist eine offene Firmware für das **Seeed Studio reTerminal Sticky**. Sie basiert auf ESPHome und bringt eine
 kleine **Lua-5.4-App-Plattform** mit: Apps lassen sich über die SD-Karte ergänzen, ohne neu zu flashen.
+
+Wie es dazu kam: **[Inkotope OS im Atomlabor Blog](https://blog.atomlabor.de/2026/12/inkotope-os-reterminal-sticky.html)**.
 
 Funktionen: Uhr als Startseite (mit angehefteter Notiz oder To-Do-Liste), Home-Assistant-Dashboard über
 `/dashboard.json`, EPUB-Reader, Bildbetrachter und Bilderrahmen, Dateiverwaltung im Browser unter
